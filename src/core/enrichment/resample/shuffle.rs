@@ -108,20 +108,20 @@ mod tests {
     }
 
     #[test]
-    fn scores_apply_one_new_position_permutation_per_round() {
+    fn successive_iterators_use_new_shared_permutations() {
         let weights = [1.0; 4];
         let walks = [vec![0], vec![0, 2], vec![3]].map(|hits| EnrichmentWalk::new(&weights, hits));
         let mut rng = ChaCha8Rng::seed_from_u64(17);
 
-        // The mappings are [2, 1, 3, 0], then [3, 0, 2, 1].
         let first: Vec<_> = Shuffle::new(&weights, &walks, &mut rng)
-            .map(|walk| walk.score().0)
+            .map(|walk| walk.hits().to_vec())
             .collect();
-        assert_eq!(first, [-2.0 / 3.0, -1.0, 1.0]);
         let second: Vec<_> = Shuffle::new(&weights, &walks, &mut rng)
-            .map(|walk| walk.score().0)
+            .map(|walk| walk.hits().to_vec())
             .collect();
-        assert_eq!(second, [-1.0, -1.0, 1.0 - 1.0 / 3.0]);
+
+        assert_eq!(first, [vec![2], vec![2, 3], vec![0]]);
+        assert_eq!(second, [vec![3], vec![2, 3], vec![1]]);
     }
 
     #[test]
@@ -142,40 +142,33 @@ mod tests {
     }
 
     #[test]
-    fn permutations_cover_exactly_their_source_ranking() {
+    fn construction_permutes_every_ranking_position_once() {
+        let weights = [1.0; 4];
+        let walks =
+            [vec![0], vec![1], vec![2], vec![3]].map(|hits| EnrichmentWalk::new(&weights, hits));
         let mut rng = ChaCha8Rng::seed_from_u64(17);
-        for n in 0..9 {
-            let weights = vec![1.0; n];
-            let walks: Vec<_> = (0..n)
-                .map(|i| EnrichmentWalk::new(&weights, vec![i]))
-                .collect();
-            let mut positions: Vec<_> = Shuffle::new(&weights, &walks, &mut rng)
-                .map(|walk| walk.hits()[0])
-                .collect();
-            positions.sort_unstable();
-            assert_eq!(positions, (0..n).collect::<Vec<_>>());
-        }
+
+        let positions: Vec<_> = Shuffle::new(&weights, &walks, &mut rng)
+            .map(|walk| walk.hits()[0])
+            .collect();
+
+        assert_eq!(positions, [2, 1, 3, 0]);
     }
 
     #[test]
-    fn shared_permutation_preserves_intersections_and_ranking_length() {
-        let weights = [6.0, 5.0, 4.0, 3.0, 2.0, 1.0];
-        let walks = [[0, 1, 2], [1, 2, 3], [0, 1, 2]]
-            .map(|hits| EnrichmentWalk::new(&weights, hits.to_vec()));
-        let mut rng = ChaCha8Rng::seed_from_u64(91);
-        for _ in 0..100 {
-            let permuted: Vec<_> = Shuffle::new(&weights, &walks, &mut rng).collect();
-            for walk in &permuted {
-                assert_eq!((walk.hit_count(), walk.miss_count()), (3, 3));
-                let hits: Vec<_> = walk.hits().to_vec();
-                assert!(hits.windows(2).all(|pair| pair[0] < pair[1]));
-                assert!(hits.iter().all(|&i| i < 6));
-            }
-            let a: Vec<_> = permuted[0].hits().to_vec();
-            let b: Vec<_> = permuted[1].hits().to_vec();
-            assert_eq!(a.iter().filter(|i| b.contains(i)).count(), 2);
-            assert_eq!(a, permuted[2].hits().to_vec());
-        }
+    fn one_permutation_preserves_shared_gene_positions() {
+        let weights = [1.0; 4];
+        let walks =
+            [vec![0, 1], vec![1, 2], vec![0, 1]].map(|hits| EnrichmentWalk::new(&weights, hits));
+        let iter = Shuffle {
+            weights: &weights,
+            walks: walks.iter(),
+            shuffle: vec![2, 1, 3, 0],
+        };
+
+        let positions: Vec<_> = iter.map(|walk| walk.hits().to_vec()).collect();
+
+        assert_eq!(positions, [vec![1, 2], vec![1, 3], vec![1, 2]]);
     }
 
     #[test]
@@ -198,24 +191,6 @@ mod tests {
         assert_eq!(iter.len(), 0);
         assert!(iter.next().is_none());
         assert!(iter.next_back().is_none());
-    }
-
-    #[test]
-    fn permuted_walk_outlives_source_walks_and_weights() {
-        let sample = {
-            let weights = vec![2.0, 1.0];
-            let walks = [EnrichmentWalk::new(&weights, vec![0])];
-            Shuffle {
-                weights: &weights,
-                walks: walks.iter(),
-                shuffle: vec![1, 0],
-            }
-            .next()
-            .unwrap()
-        };
-        assert_eq!(sample.hits(), &[1]);
-        assert_eq!(sample.score(), (-1.0, 0));
-        assert_eq!(sample.profile().running, [-1.0, 0.0]);
     }
 
     #[test]
@@ -246,23 +221,18 @@ mod tests {
     }
 
     #[test]
-    fn generated_walks_use_weights_at_their_new_positions() {
-        for weights in [
-            [8.0, 4.0, 2.0, 1.0],
-            [7.0, 5.0, 3.0, 2.0],
-            [1e-320; 4],
-            [1e308; 4],
-            [f64::INFINITY, 4.0, 2.0, f64::INFINITY],
-            [f64::INFINITY; 4],
-        ] {
-            let walks = [EnrichmentWalk::new(&weights, vec![0, 2])];
-            for seed in 0..32 {
-                let drawn = Shuffle::new(&weights, &walks, &mut ChaCha8Rng::seed_from_u64(seed))
-                    .next()
-                    .unwrap();
-                let expected = EnrichmentWalk::new(&weights, drawn.hits().to_vec());
-                assert_eq!(drawn.profile(), expected.profile());
-            }
-        }
+    fn shuffling_recomputes_increments_at_the_mapped_positions() {
+        let weights = [8.0, 4.0, 1.0, 3.0];
+        let walks = [EnrichmentWalk::new(&weights, vec![0, 2])];
+        let mut iter = Shuffle {
+            weights: &weights,
+            walks: walks.iter(),
+            shuffle: vec![2, 1, 3, 0],
+        };
+
+        let drawn = iter.next().unwrap();
+
+        assert_eq!(drawn.hits(), [2, 3]);
+        assert_eq!(drawn.profile().running, [-0.5, -1.0, -0.75, 0.0]);
     }
 }

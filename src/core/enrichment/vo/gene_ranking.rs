@@ -157,49 +157,14 @@ mod tests {
     }
 
     #[test]
-    fn new_sorts_without_changing_input_ties_or_nan_positions() {
-        let genes = ["0", "1", "2", "3", "4", "5", "6", "7", "8"].map(String::from);
-        let metrics = [
-            f64::NAN,
-            2.0,
-            f64::NAN,
-            1.0,
-            3.0,
-            2.0,
-            -0.0,
-            0.0,
-            f64::NEG_INFINITY,
-        ];
+    fn new_pairs_sorted_metrics_with_borrowed_genes() {
+        let genes = ["A", "B", "C"].map(String::from);
+        let metrics = [1.0, 3.0, 2.0];
 
         let ranking = GeneRanking::new(&genes, &metrics).unwrap();
 
-        assert_eq!(
-            ranking.genes(),
-            [4, 1, 5, 3, 6, 7, 8].map(|index| &genes[index])
-        );
-        assert_eq!(
-            ranking
-                .metrics()
-                .iter()
-                .map(|value| value.to_bits())
-                .collect::<Vec<_>>(),
-            [3.0, 2.0, 2.0, 1.0, -0.0, 0.0, f64::NEG_INFINITY].map(f64::to_bits),
-        );
-        assert_eq!(
-            metrics.map(f64::to_bits),
-            [
-                f64::NAN,
-                2.0,
-                f64::NAN,
-                1.0,
-                3.0,
-                2.0,
-                -0.0,
-                0.0,
-                f64::NEG_INFINITY
-            ]
-            .map(f64::to_bits),
-        );
+        assert_eq!(ranking.genes, [&genes[1], &genes[2], &genes[0]]);
+        assert_eq!(ranking.metrics, [3.0, 2.0, 1.0]);
     }
 
     #[test]

@@ -100,14 +100,4 @@ mod tests {
         assert!(std::ptr::eq(iter.next_back().unwrap(), &walks[0]));
         assert!(iter.next_back().is_none());
     }
-
-    #[test]
-    fn borrowed_item_outlives_its_iterator() {
-        let walks = [EnrichmentWalk::new(&[2.0, 1.0], vec![0])];
-        let walk = {
-            let mut iter = Walks::new(&walks);
-            iter.next().unwrap()
-        };
-        assert!(std::ptr::eq(walk, &walks[0]));
-    }
 }

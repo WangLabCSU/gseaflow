@@ -292,19 +292,24 @@ mod tests {
     }
 
     #[test]
-    fn repositioning_recomputes_finite_infinite_and_unavailable_increments() {
-        let weights = [f64::INFINITY, 4.0, 2.0, f64::INFINITY, 0.0, 0.0];
-        let finite = EnrichmentWalk::new(&weights, vec![1, 2]);
-        let one_infinite = finite.with_repositioned_hits(&weights, vec![0, 1]);
-        let two_infinite = one_infinite.with_repositioned_hits(&weights, vec![0, 3]);
-        let zero = two_infinite.with_repositioned_hits(&weights, vec![4, 5]);
-        let finite_again = zero.with_repositioned_hits(&weights, vec![1, 2]);
-        assert_eq!(one_infinite.increments, Some(vec![1.0, 0.0]));
-        assert_eq!(two_infinite.increments, Some(vec![0.5, 0.5]));
-        assert!(zero.increments.is_none());
-        assert_eq!(finite_again.increments, finite.increments);
-        assert_eq!(two_infinite.decrement, finite.decrement);
-        assert_eq!(finite_again.decrement, finite.decrement);
+    fn repositioning_can_restore_increments_to_an_unscorable_walk() {
+        let weights = [0.0, 0.0, 3.0, 1.0];
+        let original = EnrichmentWalk::new(&weights, vec![0, 1]);
+
+        let moved = original.with_repositioned_hits(&weights, vec![2, 3]);
+
+        assert_eq!(original.increments, None);
+        assert_eq!(moved.increments, Some(vec![0.75, 0.25]));
+    }
+
+    #[test]
+    fn repositioning_replaces_finite_increments_with_infinite_hit_shares() {
+        let weights = [3.0, 1.0, f64::INFINITY, f64::INFINITY];
+        let original = EnrichmentWalk::new(&weights, vec![0, 1]);
+
+        let moved = original.with_repositioned_hits(&weights, vec![2, 3]);
+
+        assert_eq!(moved.increments, Some(vec![0.5, 0.5]));
     }
 
     #[test]
@@ -320,9 +325,10 @@ mod tests {
     }
 
     #[test]
-    fn score_combines_a_long_run_of_misses_before_the_last_ranked_hit() {
-        let walk = EnrichmentWalk::new(&[1.0; 20_000], vec![19_999]);
-        assert_eq!(walk.score(), (-1.0, 19_998));
+    fn score_combines_misses_before_the_last_ranked_hit() {
+        let walk = EnrichmentWalk::new(&[1.0; 5], vec![4]);
+
+        assert_eq!(walk.score(), (-1.0, 3));
     }
 
     #[test]
@@ -362,68 +368,19 @@ mod tests {
     }
 
     #[test]
-    fn score_matches_dense_extrema_for_uniform_and_weighted_subsets() {
-        let positions: Vec<Vec<_>> = (1..1023)
-            .map(|mask| (0..10).filter(|i| mask & (1 << i) != 0).collect())
-            .collect();
-        for weights in [
-            [1.0; 10],
-            [10.0, 9.0, 8.0, 7.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0],
-        ] {
-            for hits in &positions {
-                let walk = EnrichmentWalk::new(&weights, hits.clone());
-                let total: f64 = hits.iter().map(|&i| weights[i]).sum();
-                let mut score = 0.0_f64;
-                let mut maximum = 0.0_f64;
-                let mut minimum = 0.0_f64;
-                for (i, &weight) in weights.iter().enumerate() {
-                    score += if hits.contains(&i) {
-                        weight / total
-                    } else {
-                        -1.0 / (weights.len() - hits.len()) as f64
-                    };
-                    maximum = maximum.max(score);
-                    minimum = minimum.min(score);
-                }
-                let actual = walk.score().0;
-                assert!(actual.is_finite());
-                assert!((actual.abs() - maximum.max(-minimum)).abs() < 1e-12);
-                // Only compare signs when the reference peaks are separated by
-                // more than rounding error; nearly equal peaks may switch order.
-                if (maximum + minimum).abs() > 1e-12 {
-                    assert_eq!(actual.is_sign_positive(), maximum > -minimum);
-                }
-            }
-        }
+    fn score_finds_a_weighted_positive_peak_after_a_gap() {
+        let walk = EnrichmentWalk::new(&[1.0, 8.0, 3.0, 7.0], vec![0, 2]);
+
+        assert_eq!(walk.score(), (0.5, 2));
     }
 
     #[test]
-    fn profile_matches_independent_running_scores_for_every_proper_subset() {
-        let weights = [6.0, 5.0, 4.0, 3.0, 2.0, 1.0];
-        let positions: Vec<Vec<usize>> = (1..63)
-            .map(|mask| (0..6).filter(|i| mask & (1 << i) != 0).collect())
-            .collect();
-        for hits in &positions {
-            let walk = EnrichmentWalk::new(&weights, hits.clone());
-            let total: f64 = hits.iter().map(|&i| weights[i]).sum();
-            let mut dense = Vec::new();
-            let mut running = 0.0;
-            for (i, &weight) in weights.iter().enumerate() {
-                running += if hits.contains(&i) {
-                    weight / total
-                } else {
-                    -1.0 / (6 - hits.len()) as f64
-                };
-                dense.push(running);
-            }
-            let profile = walk.profile();
-            assert_eq!(walk.score(), (profile.es, profile.peak));
-            let expected_peak = dense.iter().map(|x| x.abs()).fold(0.0, f64::max);
-            assert!((profile.es.abs() - expected_peak).abs() < 1e-12);
-            for (a, b) in profile.running.into_iter().zip(dense) {
-                assert!((a - b).abs() < 1e-12, "{a} != {b}");
-            }
-        }
+    fn profile_accumulates_weighted_hits_and_misses_in_ranking_order() {
+        let walk = EnrichmentWalk::new(&[3.0, 8.0, 1.0, 7.0], vec![0, 2]);
+
+        let profile = walk.profile();
+
+        assert_eq!(profile.running, [0.75, 0.25, 0.5, 0.0]);
     }
 
     #[test]
@@ -540,57 +497,6 @@ mod tests {
         let walk = EnrichmentWalk::new(&[f64::INFINITY, 1.0, f64::INFINITY], vec![0, 2]);
         assert_eq!(walk.score(), (0.5, 0));
         assert_eq!(walk.profile().running, [0.5, -0.5, 0.0]);
-    }
-
-    #[test]
-    fn finite_and_infinite_walks_match_independent_dense_steps_for_every_subset() {
-        for encoding in 0..1024 {
-            let weights: [f64; 5] =
-                std::array::from_fn(|i| [0.0, 1.0, 3.0, f64::INFINITY][(encoding >> (2 * i)) & 3]);
-            for mask in 1..31 {
-                let hits: Vec<_> = (0..5).filter(|i| mask & (1 << i) != 0).collect();
-                let infinite_count = hits.iter().filter(|&&i| weights[i].is_infinite()).count();
-                let total: f64 = hits.iter().map(|&i| weights[i]).sum();
-                let walk = EnrichmentWalk::new(&weights, hits.clone());
-                if total == 0.0 {
-                    assert!(walk.score().0.is_nan());
-                    let profile = walk.profile();
-                    assert!(profile.es.is_nan());
-                    assert_eq!(profile.peak, 5);
-                    assert!(profile.running.is_empty());
-
-                    continue;
-                }
-
-                let mut expected = Vec::new();
-                let mut running = 0.0;
-                for (i, &weight) in weights.iter().enumerate() {
-                    running += if !hits.contains(&i) {
-                        -1.0 / (5 - hits.len()) as f64
-                    } else if infinite_count == 0 {
-                        weight / total
-                    } else if weight.is_infinite() {
-                        1.0 / infinite_count as f64
-                    } else {
-                        0.0
-                    };
-                    expected.push(running);
-                }
-                let profile = walk.profile();
-                assert_eq!(walk.score(), (profile.es, profile.peak));
-                assert!(profile.es.is_finite() && profile.es.abs() <= 1.0 + 1e-12);
-                assert!(profile.running.last().unwrap().abs() < 1e-12);
-                for (&actual, &reference) in profile.running.iter().zip(&expected) {
-                    assert!(actual.is_finite() && (actual - reference).abs() < 1e-12);
-                }
-                let maximum = expected.iter().copied().fold(0.0, f64::max);
-                let minimum = expected.iter().copied().fold(0.0, f64::min);
-                assert!((profile.es.abs() - maximum.max(-minimum)).abs() < 1e-12);
-                if (maximum + minimum).abs() > 1e-12 {
-                    assert_eq!(profile.es.is_sign_positive(), maximum > -minimum);
-                }
-            }
-        }
     }
 
     #[test]

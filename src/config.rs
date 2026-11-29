@@ -317,6 +317,11 @@ mod tests {
     }
 
     #[test]
+    fn default_iterations_are_one_thousand() {
+        assert_eq!(PrerankedConfig::new().iterations().get(), 1000);
+    }
+
+    #[test]
     fn preranked_iterations_reject_zero_without_changing_the_count() {
         let mut config = PrerankedConfig::new();
         config.set_iterations(37).unwrap();
@@ -335,19 +340,35 @@ mod tests {
     }
 
     #[test]
-    fn phenotype_measure_defaults_to_mean_difference_and_can_be_changed() {
+    fn binary_measure_defaults_to_mean_difference() {
+        assert_eq!(
+            PhenotypeBinaryConfig::new().measure(),
+            &MetricBinary::MeanDifference
+        );
+    }
+
+    #[test]
+    fn set_measure_selects_the_binary_comparison() {
         let mut config = PhenotypeBinaryConfig::new();
-        assert_eq!(config.measure(), &MetricBinary::MeanDifference);
+
         config.set_measure(MetricBinary::WelchT);
+
         assert_eq!(config.measure(), &MetricBinary::WelchT);
     }
 
     #[test]
-    fn continuous_configuration_defaults_to_pearson_and_rejects_zero_iterations() {
+    fn continuous_measure_defaults_to_pearson() {
+        assert_eq!(
+            PhenotypeContinuousConfig::new().measure(),
+            &MetricContinuous::Pearson
+        );
+    }
+
+    #[test]
+    fn continuous_iterations_reject_zero_without_changing_the_count() {
         let mut config = PhenotypeContinuousConfig::new();
-        assert_eq!(config.measure(), &MetricContinuous::Pearson);
-        assert_eq!(config.iterations().get(), 1000);
         config.set_iterations(23).unwrap();
+
         assert!(config.set_iterations(0).is_err());
         assert_eq!(config.iterations().get(), 23);
     }

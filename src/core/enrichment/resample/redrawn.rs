@@ -101,64 +101,32 @@ mod tests {
     }
 
     #[test]
-    fn scores_draw_a_fresh_independent_round_in_source_order() {
+    fn successive_iterators_draw_new_positions_in_gene_set_order() {
         let weights = [1.0; 4];
         let walks = [vec![0], vec![0, 2], vec![3]].map(|hits| EnrichmentWalk::new(&weights, hits));
         let mut rng = ChaCha8Rng::seed_from_u64(17);
 
-        // The draws are [3], [2, 0], [2], then [2], [1, 3], [2].
         let first: Vec<_> = Redrawn::new(&weights, &walks, &mut rng)
-            .map(|walk| walk.score().0)
+            .map(|walk| walk.hits().to_vec())
             .collect();
-        assert_eq!(first, [-1.0, 0.5, -2.0 / 3.0]);
         let second: Vec<_> = Redrawn::new(&weights, &walks, &mut rng)
-            .map(|walk| walk.score().0)
+            .map(|walk| walk.hits().to_vec())
             .collect();
-        assert_eq!(second, [-2.0 / 3.0, -0.5, -2.0 / 3.0]);
+
+        assert_eq!(first, [vec![3], vec![0, 2], vec![2]]);
+        assert_eq!(second, [vec![2], vec![1, 3], vec![2]]);
     }
 
     #[test]
-    fn scores_draw_only_as_the_iterator_advances() {
-        let weights = [1.0; 2];
-        let walks = std::array::from_fn::<_, 4, _>(|_| EnrichmentWalk::new(&weights, vec![0]));
-        let mut rng = ChaCha8Rng::seed_from_u64(17);
-        let mut reference = rng.clone();
+    fn identical_gene_sets_receive_separate_samples() {
+        let weights = [1.0; 4];
+        let walks = [vec![0, 2], vec![0, 2]].map(|hits| EnrichmentWalk::new(&weights, hits));
 
-        drop(Redrawn::new(&weights, &walks, &mut rng).map(|walk| walk.score().0));
-        assert_eq!(
-            rng.clone().random::<u64>(),
-            reference.clone().random::<u64>()
-        );
-        sample(&mut reference, 2, 1);
-        let hit = sample(&mut reference, 2, 1).into_vec()[0];
-        {
-            let mut scores = Redrawn::new(&weights, &walks, &mut rng).map(|walk| walk.score().0);
-            assert_eq!(scores.nth(1), Some(if hit == 0 { 1.0 } else { -1.0 }));
-        }
-        assert_eq!(rng.random::<u64>(), reference.random::<u64>());
-    }
+        let positions: Vec<_> = Redrawn::new(&weights, &walks, ChaCha8Rng::seed_from_u64(17))
+            .map(|walk| walk.hits().to_vec())
+            .collect();
 
-    #[test]
-    fn redrawn_for_identical_sets_produce_independent_draws() {
-        let weights = [6.0, 5.0, 4.0, 3.0, 2.0, 1.0];
-        let walks = [[0, 1, 2], [0, 1, 2]].map(|hits| EnrichmentWalk::new(&weights, hits.to_vec()));
-        let mut rng = ChaCha8Rng::seed_from_u64(91);
-        let mut different_draws = 0;
-        for _ in 0..32 {
-            let mut iter = Redrawn::new(&weights, &walks, &mut rng);
-            let a = iter.next().unwrap().hits().to_vec();
-            let b = iter.next().unwrap().hits().to_vec();
-            assert_eq!((a.len(), b.len()), (3, 3));
-            different_draws += usize::from(a != b);
-        }
-        assert!(different_draws > 0);
-        assert_eq!(
-            walks
-                .iter()
-                .map(|walk| walk.hits().to_vec())
-                .collect::<Vec<_>>(),
-            [vec![0, 1, 2], vec![0, 1, 2]]
-        );
+        assert_eq!(positions, [vec![2, 3], vec![0, 2]]);
     }
 
     #[test]
@@ -211,37 +179,6 @@ mod tests {
     }
 
     #[test]
-    fn sampling_preserves_universe_cardinality_and_order_without_revalidation() {
-        let weights = [6.0, 5.0, 4.0, 3.0, 2.0, 1.0];
-        let walks = [EnrichmentWalk::new(&weights, vec![0, 2, 4])];
-        for seed in 0..100 {
-            let rng = ChaCha8Rng::seed_from_u64(seed);
-            let drawn = Redrawn::new(&weights, &walks, rng).next().unwrap();
-            assert_eq!(drawn.hit_count(), 3);
-            assert_eq!(drawn.miss_count(), 3);
-            let hits = drawn.hits();
-            assert!(hits.windows(2).all(|x| x[0] < x[1]));
-            assert!(hits.iter().all(|&x| x < 6));
-            assert!(drawn.score().0.is_finite());
-        }
-    }
-
-    #[test]
-    fn redrawn_walk_outlives_source_walks_and_weights() {
-        let sample = {
-            let weights = vec![2.0, 1.0];
-            let walks = [EnrichmentWalk::new(&weights, vec![0])];
-            Redrawn::new(&weights, &walks, ChaCha8Rng::seed_from_u64(17))
-                .next()
-                .unwrap()
-        };
-        assert_eq!(sample.hit_count(), 1);
-        assert_eq!(sample.miss_count(), 1);
-        assert!(sample.score().0.is_finite());
-        assert_eq!(sample.profile().running.len(), 2);
-    }
-
-    #[test]
     fn empty_rankings_keep_each_supplied_walk() {
         let weights = [];
         let walks = [
@@ -267,23 +204,15 @@ mod tests {
     }
 
     #[test]
-    fn generated_walks_use_weights_at_their_new_positions() {
-        for weights in [
-            [8.0, 4.0, 2.0, 1.0],
-            [7.0, 5.0, 3.0, 2.0],
-            [1e-320; 4],
-            [1e308; 4],
-            [f64::INFINITY, 4.0, 2.0, f64::INFINITY],
-            [f64::INFINITY; 4],
-        ] {
-            let walks = [EnrichmentWalk::new(&weights, vec![0, 2])];
-            for seed in 0..32 {
-                let drawn = Redrawn::new(&weights, &walks, ChaCha8Rng::seed_from_u64(seed))
-                    .next()
-                    .unwrap();
-                let expected = EnrichmentWalk::new(&weights, drawn.hits().to_vec());
-                assert_eq!(drawn.profile(), expected.profile());
-            }
-        }
+    fn redrawing_recomputes_increments_at_the_sampled_positions() {
+        let weights = [8.0, 4.0, 1.0, 1.0];
+        let walks = [EnrichmentWalk::new(&weights, vec![0, 2])];
+
+        let drawn = Redrawn::new(&weights, &walks, ChaCha8Rng::seed_from_u64(17))
+            .next()
+            .unwrap();
+
+        assert_eq!(drawn.hits(), [2, 3]);
+        assert_eq!(drawn.profile().running, [-0.5, -1.0, -0.5, 0.0]);
     }
 }

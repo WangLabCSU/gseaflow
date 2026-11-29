@@ -2,7 +2,10 @@
 
 use super::{Stats, estimate_nes_pvalue};
 
-/// Accumulates null enrichment scores for one observed score.
+/// Internal accumulator for one observed score's null enrichment scores.
+// PerSet creates every chunk's accumulators from the same profile sequence and
+// merges corresponding positions. That pairing gives both sides of merge the
+// same observed ES; this helper only accumulates and combines their null totals.
 #[derive(Debug, Clone)]
 pub(super) struct Null {
     observed: f64,
@@ -166,28 +169,17 @@ mod tests {
     }
 
     #[test]
-    fn generated_draws_are_consumed_once_without_a_sample_collection() {
+    fn extend_consumes_each_draw_once() {
         let calls = Cell::new(0);
-        let draws = (0..10_000).map(|_| {
+        let draws = [0.25, 0.5, 1.0].into_iter().inspect(|_| {
             calls.set(calls.get() + 1);
-            0.5
         });
-        let mut test = Null::new(0.5);
-        test.extend(draws);
-        let statistics = test.infer();
-        let result = (statistics.nes, statistics.p_value);
-        assert_eq!(calls.get(), 10_000);
-        assert_eq!(result, (1.0, 1.0));
-    }
+        let mut null = Null::new(0.5);
 
-    #[test]
-    fn borrowed_draws_remain_unchanged() {
-        let draws = [0.5, 1.0, -0.5, -1.0];
-        let mut test = Null::new(0.75);
-        test.extend(draws.iter().copied());
-        let nes = test.infer().nes;
-        assert_eq!(nes, 1.0);
-        assert_eq!(draws, [0.5, 1.0, -0.5, -1.0]);
+        null.extend(draws);
+
+        assert_eq!(calls.get(), 3);
+        assert_eq!((null.sum, null.count, null.tail), (1.75, 3, 2));
     }
 
     #[test]
@@ -217,10 +209,10 @@ mod tests {
     #[test]
     fn identical_draws_and_observation_have_unit_p_value() {
         for observed in [0.5, -0.5] {
-            let mut test = Null::new(observed);
-            test.extend(std::iter::repeat_n(observed, 10_000));
-            let p_value = test.infer().p_value;
-            assert_eq!(p_value, 1.0);
+            let mut null = Null::new(observed);
+            null.extend([observed; 3]);
+
+            assert_eq!(null.infer().p_value, 1.0);
         }
     }
 

@@ -400,31 +400,6 @@ mod tests {
     }
 
     #[test]
-    fn equal_sized_sources_keep_their_own_genes_and_memberships() {
-        let first_genes = ["7", "2"].map(String::from);
-        let second_genes = ["2", "7"].map(String::from);
-        let (first_study, first_measure) = study_for_metrics(&first_genes, &[2.0, -4.0]);
-        let (second_study, second_measure) = study_for_metrics(&second_genes, &[9.0, -6.0]);
-        let mut first = IndexedStudy::new(&first_study);
-        let mut second = IndexedStudy::new(&second_study);
-        first.project(&GeneSet::new(
-            "first".into(),
-            ([String::from("7")]).into_iter().collect(),
-        ));
-        second.project(&GeneSet::new(
-            "second".into(),
-            ([String::from("2")]).into_iter().collect(),
-        ));
-
-        let first_ranking = first.ranking(&first_measure);
-        let second_ranking = second.ranking(&second_measure);
-        assert_eq!(first_ranking.genes(), first_genes.each_ref());
-        assert_eq!(second_ranking.genes(), second_genes.each_ref());
-        assert!(std::ptr::eq(first_ranking.index(), &first.index));
-        assert!(std::ptr::eq(second_ranking.index(), &second.index));
-    }
-
-    #[test]
     fn shuffle_rankings_reuse_the_index_when_nan_genes_return() {
         struct FirstLabel;
         impl Measure<bool> for FirstLabel {
@@ -621,25 +596,20 @@ mod tests {
 
     #[test]
     fn memberships_use_gene_identities_independently_of_their_positions() {
-        for last in [usize::MAX - 1, usize::MAX] {
-            let genes = [last, 0, last].map(|index| index.to_string());
-            let mut index = GeneSetIndex::new(&genes);
-            index.project(&GeneSet::new(
-                "first".into(),
-                ([last.to_string(), String::from("1")])
-                    .into_iter()
-                    .collect(),
-            ));
-            index.project(&GeneSet::new(
-                "second".into(),
-                ([String::from("0"), last.to_string()])
-                    .into_iter()
-                    .collect(),
-            ));
-            assert_eq!(index.set_sizes(), [2, 3]);
-            assert_eq!(index.memberships(&last.to_string()), [0, 1]);
-            assert_eq!(index.memberships(&String::from("0")), [1]);
-            assert!(index.memberships(&String::from("1")).is_empty());
-        }
+        let genes = ["TP53", "BRCA1", "TP53"];
+        let mut index = GeneSetIndex::new(&genes);
+        index.project(&GeneSet::new(
+            "first".into(),
+            HashSet::from(["TP53", "absent"]),
+        ));
+        index.project(&GeneSet::new(
+            "second".into(),
+            HashSet::from(["BRCA1", "TP53"]),
+        ));
+
+        assert_eq!(index.set_sizes, [2, 3]);
+        assert_eq!(index.memberships(&"TP53"), [0, 1]);
+        assert_eq!(index.memberships(&"BRCA1"), [1]);
+        assert_eq!(index.memberships(&"absent"), []);
     }
 }

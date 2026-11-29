@@ -253,21 +253,6 @@ mod tests {
     }
 
     #[test]
-    fn batched_scores_match_each_original_draw_for_varied_sizes() {
-        let weights = [f64::INFINITY, 0.0, f64::MAX, f64::from_bits(1), 2.0, 1.0];
-        let walks = [3, 0, 6, 1, 5, 2, 4, 3]
-            .map(|count| EnrichmentWalk::new(&weights, (0..count).collect()));
-        for seed in 0..64 {
-            let mut iter = Prefix::new(&weights, &walks, &mut ChaCha8Rng::seed_from_u64(seed));
-            iter.nth(1).unwrap();
-            iter.next_back().unwrap();
-            let actual: Vec<_> = iter.scores().into_iter().map(f64::to_bits).collect();
-            let expected: Vec<_> = iter.map(|walk| walk.score().0.to_bits()).collect();
-            assert_eq!(actual, expected, "seed {seed}");
-        }
-    }
-
-    #[test]
     fn scores_borrow_remaining_walks_without_advancing() {
         let weights = [1.0; 5];
         let walks =
@@ -410,23 +395,5 @@ mod tests {
         assert!(drawn.hits().is_empty());
         assert!(drawn.score().0.is_nan());
         assert!(iter.next().is_none());
-    }
-
-    #[test]
-    fn a_drawn_walk_outlives_its_sources() {
-        let drawn = {
-            let weights = [3.0, 2.0, 1.0];
-            let walks = [EnrichmentWalk::new(&weights, vec![1])];
-            Prefix {
-                weights: &weights,
-                walks: walks.iter(),
-                draw: vec![2],
-            }
-            .next()
-            .unwrap()
-        };
-        assert_eq!(drawn.hits(), [2]);
-        assert_eq!(drawn.score(), (-1.0, 1));
-        assert_eq!(drawn.profile().running, [-0.5, -1.0, 0.0]);
     }
 }

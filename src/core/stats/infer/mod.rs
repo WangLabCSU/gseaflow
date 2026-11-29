@@ -141,7 +141,12 @@ impl Infer for AcrossSet {
                     *value = score;
                 }
             });
-        let null = AcrossSetsNull::new(profiles.par_iter().map(|(_, profile)| profile.es), values);
+        // SAFETY: Empty profiles returned above, and iterations is NonZeroUsize,
+        // so values has at least one row and one column. Observations follow the
+        // same profiles as the rows; each column holds one draw in projection order.
+        let null = unsafe {
+            AcrossSetsNull::new(profiles.par_iter().map(|(_, profile)| profile.es), values)
+        };
         let statistics = null.infer();
         profiles
             .into_iter()
@@ -312,6 +317,23 @@ mod tests {
             Exponent::new(1.0).unwrap(),
         );
         let profiles = PerSet.infer(
+            &enrichment,
+            NonZeroUsize::new(2001).unwrap(),
+            17,
+            |_| -> std::iter::Empty<f64> { panic!("no projected sets need null scores") },
+        );
+
+        assert!(profiles.is_empty());
+    }
+
+    #[test]
+    fn across_set_without_projected_sets_does_not_draw() {
+        let enrichment = enrichment(
+            scores(&[1.0; 4]),
+            &[] as &[GeneSet<String>],
+            Exponent::new(1.0).unwrap(),
+        );
+        let profiles = AcrossSet.infer(
             &enrichment,
             NonZeroUsize::new(2001).unwrap(),
             17,

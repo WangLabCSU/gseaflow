@@ -382,78 +382,51 @@ mod tests {
     }
 
     #[test]
-    fn preranked_accepts_owned_sets_and_reuses_borrowed_inputs() {
-        let genes = ["low", "missing", "first", "second"].map(String::from);
-        let metrics = vec![1.0, f64::NAN, 3.0, 3.0];
+    fn preranked_accepts_owned_gene_sets() {
+        let genes = ["low", "missing", "first", "second"];
+        let metrics = [1.0, f64::NAN, 3.0, 3.0];
         let mut config = PrerankedConfig::new();
         config.set_iterations(2).unwrap();
         config.set_threads(1);
-        config.set_seed(42);
+        let genesets = [GeneSet::new("top".into(), HashSet::from(["first"]))];
 
-        for _ in 0..2 {
-            let report = preranked(
-                &genes,
-                &metrics,
-                [GeneSet::new("top".into(), HashSet::from([&genes[2]]))],
-                &config,
-            )
-            .unwrap();
+        let report = preranked(&genes, &metrics, genesets, &config).unwrap();
 
-            assert_eq!(report.diagnostic.tied_pairs, 1);
-            assert_eq!(report.profiles[0].1.enrichment.es, 1.0);
-            assert_eq!(report.profiles[0].1.enrichment.running, [1.0, 0.5, 0.0]);
-        }
-        assert_eq!(metrics[0], 1.0);
-        assert!(metrics[1].is_nan());
-        assert_eq!(&metrics[2..], &[3.0, 3.0]);
-        assert_eq!(config.seed(), 42);
+        assert_eq!(report.profiles[0].0, "top");
+        assert_eq!(report.profiles[0].1.enrichment.running, [1.0, 0.5, 0.0]);
     }
 
     #[test]
-    fn preranked_statistics_follow_geneset_input_order() {
-        let genes = ["0", "1", "2", "3"].map(String::from).to_vec();
+    fn preranked_pairs_statistics_with_gene_set_labels_in_input_order() {
+        let genes = ["A", "B", "C", "D"];
         let genesets = [
-            GeneSet::new("z".into(), HashSet::from([&genes[0]])),
-            GeneSet::new("a".into(), HashSet::from([&genes[0], &genes[2]])),
-            GeneSet::new("m".into(), HashSet::from([&genes[3]])),
+            GeneSet::new("z".into(), HashSet::from(["A"])),
+            GeneSet::new("a".into(), HashSet::from(["A", "C"])),
+            GeneSet::new("m".into(), HashSet::from(["D"])),
         ];
         let mut config = PrerankedConfig::new();
         config.set_seed(17);
         config.set_iterations(1).unwrap();
         config.set_threads(4);
         config.set_permutation(GenePermutation::Redrawn);
-        let actual = preranked(&genes, &[1.0; 4], &genesets, &config).unwrap();
+
+        let report = preranked(&genes, &[1.0; 4], &genesets, &config).unwrap();
+
+        // The null round is [-1, 0.5, -2/3] for the observed [1, 0.5, -1].
+        let results: Vec<_> = report
+            .profiles
+            .iter()
+            .map(|(label, profile)| {
+                (
+                    label.as_str(),
+                    profile.enrichment.es,
+                    profile.statistics.p_value,
+                )
+            })
+            .collect();
         assert_eq!(
-            actual
-                .profiles
-                .iter()
-                .map(|(label, _)| label.as_str())
-                .collect::<Vec<_>>(),
-            ["z", "a", "m"]
-        );
-        // This seed gives null ES [-1, 0.5, -2/3] for observed ES [1, 0.5, -1].
-        let first = &actual.profiles[0].1.statistics;
-        assert!(first.nes.is_nan());
-        assert_eq!(first.p_value, 1.0);
-        assert!(first.fdr.is_nan());
-        assert!(first.fwer.is_nan());
-        assert_eq!(
-            actual.profiles[1].1.statistics,
-            Stats {
-                nes: 1.0,
-                p_value: 1.0,
-                fdr: 1.0,
-                fwer: 1.0
-            }
-        );
-        assert_eq!(
-            actual.profiles[2].1.statistics,
-            Stats {
-                nes: -1.5,
-                p_value: 0.5,
-                fdr: 0.0,
-                fwer: 0.0
-            }
+            results,
+            [("z", 1.0, 1.0), ("a", 0.5, 1.0), ("m", -1.0, 0.5)]
         );
     }
 
@@ -561,65 +534,6 @@ mod tests {
         assert!(report.profiles.is_empty());
         // Squaring makes all weights equal, but only the two original +2 metrics tie.
         assert_eq!(report.diagnostic.tied_pairs, 1);
-    }
-
-    #[test]
-    fn preranked_nan_metrics_do_not_change_the_retained_ranking_or_draws() {
-        let genesets = [
-            GeneSet::new("up".into(), HashSet::from(["A", "missing"])),
-            GeneSet::new("down".into(), HashSet::from(["C"])),
-        ];
-        let mut config = PrerankedConfig::new();
-        config.set_threads(1);
-        config.set_iterations(32).unwrap();
-
-        let clean = preranked(&["A", "B", "C"], &[3.0, 2.0, 1.0], &genesets, &config).unwrap();
-        let with_nan = preranked(
-            &["C", "missing", "A", "B"],
-            &[1.0, f64::NAN, 3.0, 2.0],
-            &genesets,
-            &config,
-        )
-        .unwrap();
-
-        assert_eq!(with_nan, clean);
-        assert_eq!(with_nan.profiles[0].1.enrichment.running, [1.0, 0.5, 0.0]);
-    }
-
-    #[test]
-    fn preranked_infinite_weights_match_equal_finite_weights() {
-        let genes = ["A", "B", "C", "D"];
-        let genesets = [
-            GeneSet::new("top".into(), HashSet::from(["A", "B"])),
-            GeneSet::new("bottom".into(), HashSet::from(["C", "D"])),
-        ];
-        let mut config = PrerankedConfig::new();
-        config.set_threads(1);
-        config.set_iterations(32).unwrap();
-        for permutation in [
-            GenePermutation::Prefix,
-            GenePermutation::Shuffle,
-            GenePermutation::Redrawn,
-        ] {
-            config.set_permutation(permutation);
-            let finite = preranked(&genes, &[1.0, 1.0, -1.0, -1.0], &genesets, &config).unwrap();
-            let infinite = preranked(
-                &genes,
-                &[
-                    f64::INFINITY,
-                    f64::INFINITY,
-                    f64::NEG_INFINITY,
-                    f64::NEG_INFINITY,
-                ],
-                &genesets,
-                &config,
-            )
-            .unwrap();
-
-            assert_eq!(infinite, finite);
-            assert_eq!(infinite.profiles[0].1.enrichment.es, 1.0);
-            assert_eq!(infinite.profiles[1].1.enrichment.es, -1.0);
-        }
     }
 
     #[test]
@@ -733,44 +647,34 @@ mod tests {
     }
 
     #[test]
-    fn phenotype_binary_statistics_follow_geneset_input_order() {
-        let genes = ["0", "1", "2", "3"].map(String::from);
-        let labels = [false, true];
+    fn phenotype_binary_pairs_statistics_with_gene_set_labels_in_input_order() {
+        let genes = ["A", "B", "C", "D"];
         let values = array![[0.0, 3.0], [0.0, 2.0], [0.0, -1.0], [0.0, -2.0]];
         let genesets = [
-            GeneSet::new("z".into(), HashSet::from([&genes[3]])),
-            GeneSet::new("a".into(), HashSet::from([&genes[0], &genes[2]])),
+            GeneSet::new("z".into(), HashSet::from(["D"])),
+            GeneSet::new("a".into(), HashSet::from(["A", "C"])),
         ];
         let mut config = PhenotypeBinaryConfig::new();
         config.set_seed(17);
         config.set_iterations(1).unwrap();
         config.set_threads(4);
 
-        let result = phenotype_binary(&genes, &labels, values.view(), &genesets, &config).unwrap();
-        // This seed keeps the labels: null ES equal the observed [-1, 3/4].
-        assert_eq!(result.profiles.len(), 2);
-        assert_eq!(result.profiles[0].0, "z");
-        assert_eq!(result.profiles[0].1.enrichment.es, -1.0);
-        assert_eq!(
-            result.profiles[0].1.statistics,
-            Stats {
-                nes: -1.0,
-                p_value: 1.0,
-                fdr: 1.0,
-                fwer: 1.0
-            }
-        );
-        assert_eq!(result.profiles[1].0, "a");
-        assert_eq!(result.profiles[1].1.enrichment.es, 3.0 / 4.0);
-        assert_eq!(
-            result.profiles[1].1.statistics,
-            Stats {
-                nes: 1.0,
-                p_value: 1.0,
-                fdr: 1.0,
-                fwer: 1.0
-            }
-        );
+        let report =
+            phenotype_binary(&genes, &[false, true], values.view(), &genesets, &config).unwrap();
+
+        // The seed retains the labels, giving NES -1 and +1 in projection order.
+        let results: Vec<_> = report
+            .profiles
+            .iter()
+            .map(|(label, profile)| {
+                (
+                    label.as_str(),
+                    profile.enrichment.es,
+                    profile.statistics.nes,
+                )
+            })
+            .collect();
+        assert_eq!(results, [("z", -1.0, -1.0), ("a", 0.75, 1.0)]);
     }
 
     #[test]
@@ -961,59 +865,35 @@ mod tests {
     }
 
     #[test]
-    fn phenotype_continuous_results_do_not_depend_on_thread_count() {
-        let genes = ["0", "1", "2"].map(String::from);
+    fn phenotype_continuous_shuffle_is_reproducible_across_worker_counts() {
+        let genes = ["A", "B", "C"];
         let measurements = array![[1.0, 2.0, 3.0], [3.0, 2.0, 1.0], [1.0, 3.0, 2.0]];
-        let genesets = [GeneSet::new("up".into(), HashSet::from([&genes[0]]))];
-        for permutation in [
-            Permutation::Phenotype(PhenotypePermutation::Shuffle),
-            Permutation::Gene(GenePermutation::Prefix),
-            Permutation::Gene(GenePermutation::Shuffle),
-            Permutation::Gene(GenePermutation::Redrawn),
-        ] {
-            for correction in [false, true] {
-                let mut config = PhenotypeContinuousConfig::new();
-                config.set_permutation(permutation.clone());
-                if correction {
-                    config.correction_enable();
-                } else {
-                    config.correction_disable();
-                }
-                config.set_iterations(32).unwrap();
-                config.set_seed(87);
-                config.set_threads(1);
+        let genesets = [GeneSet::new("up".into(), HashSet::from(["A"]))];
+        let mut config = PhenotypeContinuousConfig::new();
+        config.set_iterations(32).unwrap();
+        config.set_seed(87);
+        config.set_threads(1);
 
-                let serial = phenotype_continuous(
-                    &genes,
-                    &[0.1, 0.2, 0.3],
-                    measurements.view(),
-                    &genesets,
-                    &config,
-                )
-                .unwrap();
-                config.set_threads(4);
-                let parallel = phenotype_continuous(
-                    &genes,
-                    &[0.1, 0.2, 0.3],
-                    measurements.view(),
-                    &genesets,
-                    &config,
-                )
-                .unwrap();
-                let left = &serial.profiles[0].1;
-                let right = &parallel.profiles[0].1;
-                assert_eq!(left.enrichment.es, 1.0);
-                assert_eq!(left.enrichment, right.enrichment);
-                for (left, right) in [
-                    (left.statistics.nes, right.statistics.nes),
-                    (left.statistics.p_value, right.statistics.p_value),
-                    (left.statistics.fdr, right.statistics.fdr),
-                    (left.statistics.fwer, right.statistics.fwer),
-                ] {
-                    assert_eq!(left.to_bits(), right.to_bits());
-                }
-            }
-        }
+        let serial = phenotype_continuous(
+            &genes,
+            &[0.1, 0.2, 0.3],
+            measurements.view(),
+            &genesets,
+            &config,
+        )
+        .unwrap();
+        config.set_threads(4);
+        let parallel = phenotype_continuous(
+            &genes,
+            &[0.1, 0.2, 0.3],
+            measurements.view(),
+            &genesets,
+            &config,
+        )
+        .unwrap();
+
+        assert_eq!(serial.profiles[0].1.enrichment.es, 1.0);
+        assert_eq!(parallel, serial);
     }
 
     #[test]

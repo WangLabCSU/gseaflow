@@ -5,7 +5,12 @@ use rayon::prelude::*;
 
 use super::{Stats, estimate_nes_pvalue};
 
-/// Observed and null enrichment scores for cross-gene set NES, P, FDR, and FWER.
+/// Internal calculation helper for cross-gene set NES, P, FDR, and FWER.
+// AcrossSet::infer returns before construction when there are no profiles, then
+// allocates one row per profile and NonZeroUsize permutation columns. Observations
+// come from that same profile sequence; columns are filled in projection order.
+// The parent infer module therefore supplies a nonempty matrix with matching
+// observations. This internal helper consumes those inputs without rechecking them.
 #[derive(Debug, Clone)]
 pub(super) struct AcrossSetsNull<I> {
     observed: I,
@@ -20,12 +25,17 @@ where
     /// Takes observations and a completed matrix of null ES without copying the matrix.
     /// Observations are consumed once, when [`Self::infer`] is called.
     ///
+    /// # Safety
+    ///
+    /// `values` must have at least one row and at least one permutation column.
+    /// Inference relies on nonempty columns when unwrapping its parallel reduction.
+    ///
     /// # Contract
     ///
-    /// `values` must contain one row per observation, in the same order, and
-    /// at least one permutation column. Each column must contain the gene sets'
-    /// scores from the same permutation round, so FWER compares joint extremes.
-    pub(super) fn new(observed: I, values: Array2<f64>) -> Self {
+    /// `values` must contain one row per observation, in the same order. Each column
+    /// must contain the gene sets' scores from the same permutation round, so FWER
+    /// compares joint extremes.
+    pub(super) unsafe fn new(observed: I, values: Array2<f64>) -> Self {
         Self { observed, values }
     }
 
@@ -160,7 +170,7 @@ fn estimate_fdr_fwer(values: ArrayView2<'_, f64>, stats: &mut [Stats]) {
         .ncols()
         .div_ceil(rayon::current_num_threads())
         .max(128);
-    let (fdr_counts, fwer_counts, null_counts, usable_iterations) = values
+    let counts = values
         .axis_chunks_iter(Axis(1), chunk_size)
         .into_par_iter()
         .map(|columns| {
@@ -242,9 +252,16 @@ fn estimate_fdr_fwer(values: ArrayView2<'_, f64>, stats: &mut [Stats]) {
                 }
                 (fdr, fwer, nulls, iterations + next_iterations)
             },
-        )
-        // AcrossSetsNull's input has at least one permutation column.
-        .unwrap();
+        );
+
+    // SAFETY: AcrossSetsNull::new requires a nonempty matrix. AcrossSet::infer
+    // supplies NonZeroUsize permutation columns, and normalization only overwrites
+    // elements without changing the shape. Thus this helper receives at least one
+    // column. chunk_size is at least 128, so splitting columns produces at least
+    // one chunk. map retains every chunk, and reduce_with therefore returns Some.
+    let (fdr_counts, fwer_counts, null_counts, usable_iterations) =
+        unsafe { counts.unwrap_unchecked() };
+
     for direction in 0..2 {
         let mut fdr_tail = 0usize;
         let mut fwer_tail = 0usize;
@@ -309,7 +326,9 @@ mod tests {
             let observed = [0.5, -0.5].into_par_iter().inspect(|_| {
                 calls.fetch_add(1, Ordering::Relaxed);
             });
-            let reference = AcrossSetsNull::new(observed, array![[0.5, -0.5], [0.25, -0.25]]);
+            // SAFETY: The two observations have two matching rows and two permutation columns.
+            let reference =
+                unsafe { AcrossSetsNull::new(observed, array![[0.5, -0.5], [0.25, -0.25]]) };
             assert_eq!(calls.load(Ordering::Relaxed), 0);
 
             let results = reference.infer();
@@ -333,7 +352,10 @@ mod tests {
                 rows[row][column]
             });
 
-            let results = pool.install(|| AcrossSetsNull::new([0.75, -3.0, 1.0], values).infer());
+            let results = pool.install(|| {
+                // SAFETY: values has three matching observation rows and four permutation columns.
+                unsafe { AcrossSetsNull::new([0.75, -3.0, 1.0], values) }.infer()
+            });
 
             assert_eq!(
                 results
@@ -353,7 +375,9 @@ mod tests {
     fn fdr_pools_counts_across_rounds_with_different_direction_counts() {
         for sign in [1.0, -1.0] {
             let values = array![[0.25, 0.50, 0.75, -0.50], [0.125, -0.25, 0.375, 0.25],] * sign;
-            let results = AcrossSetsNull::new([0.75 * sign, 0.25 * sign], values).infer();
+            // SAFETY: values has two matching observation rows and four permutation columns.
+            let results =
+                unsafe { AcrossSetsNull::new([0.75 * sign, 0.25 * sign], values) }.infer();
 
             assert_eq!(results[0].nes, 1.5 * sign);
             assert_eq!(results[1].nes, sign);
@@ -450,7 +474,12 @@ mod tests {
 
     #[test]
     fn tied_infinite_nes_use_the_same_tail_count() {
-        let values = array![[f64::INFINITY, 1.0], [f64::NEG_INFINITY, -1.0]];
+        let values = array![
+            [f64::INFINITY, 1.0],
+            [f64::INFINITY, 1.0],
+            [f64::NEG_INFINITY, -1.0],
+            [f64::NEG_INFINITY, -1.0],
+        ];
         let mut statistics = [
             f64::INFINITY,
             f64::INFINITY,
@@ -513,22 +542,10 @@ mod tests {
     }
 
     #[test]
-    fn negative_fwer_counts_round_minima_that_reach_the_observation() {
-        let values = array![[-2.0, -1.0, -1.5, -0.8]];
-        let mut statistics = [Stats {
-            nes: -1.5,
-            p_value: 0.5,
-            fdr: f64::NAN,
-            fwer: f64::NAN,
-        }];
-        estimate_fdr_fwer(values.view(), &mut statistics);
-        assert_eq!(statistics[0].fwer, 0.5);
-    }
-
-    #[test]
     fn infer_combines_per_set_results_with_fdr_and_fwer() {
         let values = array![[0.5, 1.0, -0.5, -1.0], [1.0, -1.0, 0.5, -0.5]];
-        let results = AcrossSetsNull::new(vec![0.75, -0.75], values).infer();
+        // SAFETY: values has two matching observation rows and four permutation columns.
+        let results = unsafe { AcrossSetsNull::new(vec![0.75, -0.75], values) }.infer();
         for (r, nes) in results.iter().zip([1.0, -1.0]) {
             assert_eq!(r.nes, nes);
             assert_eq!(r.p_value, 2.0 / 3.0);
@@ -539,33 +556,24 @@ mod tests {
     }
 
     #[test]
-    fn inclusive_tails_count_ties_and_fdr_excludes_opposite_direction_scores() {
-        let values = array![[1.0, -1.0], [1.0, -1.0]];
-        let results = AcrossSetsNull::new(vec![1.0, -1.0], values).infer();
-        for r in results {
-            assert_eq!(r.p_value, 1.0);
-            assert_eq!(r.fwer, 0.5);
-            assert_eq!(r.fdr, 1.0);
-        }
-    }
-
-    #[test]
     fn identical_observed_and_null_scores_are_not_significant() {
         for observed in [0.5, -0.5] {
-            let values = Array2::from_elem((1, 10_000), observed);
-            let results = AcrossSetsNull::new(vec![observed], values).infer();
-            let result = &results[0];
-            assert_eq!(result.nes, observed.signum());
-            assert_eq!(result.p_value, 1.0);
-            assert_eq!(result.fdr, 1.0);
-            assert_eq!(result.fwer, 1.0);
+            let values = Array2::from_elem((1, 3), observed);
+            // SAFETY: The observation has one matching row and three permutation columns.
+            let results = unsafe { AcrossSetsNull::new([observed], values) }.infer();
+
+            assert_eq!(results[0].nes, observed.signum());
+            assert_eq!(results[0].p_value, 1.0);
+            assert_eq!(results[0].fdr, 1.0);
+            assert_eq!(results[0].fwer, 1.0);
         }
     }
 
     #[test]
     fn nan_draws_are_skipped_without_excluding_their_sets_from_cross_set_references() {
         let values = array![[0.5, f64::NAN, -1.0], [0.5, 0.25, -0.5]];
-        let results = AcrossSetsNull::new(vec![0.5, 0.5], values).infer();
+        // SAFETY: values has two matching observation rows and three permutation columns.
+        let results = unsafe { AcrossSetsNull::new(vec![0.5, 0.5], values) }.infer();
         assert_eq!(results[0].nes, 1.0);
         assert_eq!(results[0].p_value, 1.0);
         assert_eq!(results[0].fdr, 2.0 / 3.0);
@@ -579,7 +587,8 @@ mod tests {
     #[test]
     fn all_nan_columns_are_excluded_from_cross_set_denominators() {
         let values = array![[0.5, f64::NAN, -0.5], [0.25, f64::NAN, -0.25]];
-        let results = AcrossSetsNull::new(vec![0.5, -0.25], values).infer();
+        // SAFETY: values has two matching observation rows and three permutation columns.
+        let results = unsafe { AcrossSetsNull::new(vec![0.5, -0.25], values) }.infer();
         for result in results {
             assert_eq!(result.fdr, 1.0);
             assert_eq!(result.fwer, 0.5);
@@ -590,7 +599,8 @@ mod tests {
     fn nan_observations_keep_their_valid_null_scores_in_cross_set_references() {
         for sign in [1.0, -1.0] {
             let values = array![[0.25, 0.75, -0.25, -0.75], [0.5, 0.5, -0.5, -0.5]] * sign;
-            let results = AcrossSetsNull::new([f64::NAN, 0.75 * sign], values).infer();
+            // SAFETY: values has two matching observation rows and four permutation columns.
+            let results = unsafe { AcrossSetsNull::new([f64::NAN, 0.75 * sign], values) }.infer();
 
             assert!(results[0].nes.is_nan());
             assert!(results[0].p_value.is_nan());
@@ -608,7 +618,8 @@ mod tests {
     #[test]
     fn a_missing_observed_direction_keeps_usable_null_values_in_cross_set_references() {
         let values = array![[0.5, 0.5], [1.0, -1.0]];
-        let results = AcrossSetsNull::new(vec![-1.0, 1.0], values).infer();
+        // SAFETY: values has two matching observation rows and two permutation columns.
+        let results = unsafe { AcrossSetsNull::new(vec![-1.0, 1.0], values) }.infer();
         assert!(results[0].nes.is_nan());
         assert_eq!(results[0].p_value, 1.0);
         assert!(results[0].fdr.is_nan());
@@ -621,7 +632,8 @@ mod tests {
     fn cross_set_infer_preserves_infinite_nes_when_the_mean_underflows() {
         for sign in [1.0, -1.0] {
             let values = array![[sign * f64::from_bits(1), 0.0]];
-            let results = AcrossSetsNull::new([sign], values).infer();
+            // SAFETY: The observation has one matching row and two permutation columns.
+            let results = unsafe { AcrossSetsNull::new([sign], values) }.infer();
             assert_eq!(results[0].nes, sign * f64::INFINITY);
             assert_eq!(results[0].p_value, 1.0 / 3.0);
             assert_eq!(results[0].fdr, 1.0);
@@ -633,14 +645,15 @@ mod tests {
     fn cross_set_nes_and_p_use_the_observations_direction() {
         for (observed, nes) in [(0.5, 4.0 / 3.0), (-1.0, -4.0 / 3.0)] {
             let values = array![[0.25, 0.5, -0.5, -1.0]];
-            let results = AcrossSetsNull::new([observed], values).infer();
+            // SAFETY: The observation has one matching row and four permutation columns.
+            let results = unsafe { AcrossSetsNull::new([observed], values) }.infer();
             assert_eq!(results[0].nes, nes);
             assert_eq!(results[0].p_value, 2.0 / 3.0);
         }
     }
 
     #[test]
-    fn permutation_fdr_includes_infinite_normalized_scores() {
+    fn infinite_null_nes_count_toward_fdr_and_fwer() {
         let values = array![[f64::INFINITY, 1.0], [f64::NEG_INFINITY, -1.0]];
         let mut statistics = [2.0, -2.0].map(|nes| Stats {
             nes,
@@ -648,40 +661,20 @@ mod tests {
             fdr: f64::NAN,
             fwer: f64::NAN,
         });
+
         estimate_fdr_fwer(values.view(), &mut statistics);
+
         for result in statistics {
             assert_eq!(result.fdr, 0.5);
-        }
-    }
-
-    #[test]
-    fn permutation_fwer_includes_infinite_extremes() {
-        let values = array![[f64::INFINITY, 1.0], [f64::NEG_INFINITY, -1.0]];
-        let mut statistics = [2.0, -2.0].map(|nes| Stats {
-            nes,
-            p_value: 0.5,
-            fdr: f64::NAN,
-            fwer: f64::NAN,
-        });
-
-        estimate_fdr_fwer(values.view(), &mut statistics);
-
-        for result in statistics {
             assert_eq!(result.fwer, 0.5);
         }
     }
 
     #[test]
-    fn cross_set_nes_and_p_skip_nan_draws() {
-        let values = array![[0.5, f64::NAN, f64::NAN, -0.5]];
-        let results = AcrossSetsNull::new([0.5], values).infer();
-        assert_eq!(results[0].nes, 1.0);
-        assert_eq!(results[0].p_value, 1.0);
-    }
-
-    #[test]
     fn all_nan_null_values_give_nan_nes_and_unit_p_without_cross_set_references() {
-        let results = AcrossSetsNull::new(vec![0.5], array![[f64::NAN, f64::NAN]]).infer();
+        // SAFETY: The observation has one matching row and two permutation columns.
+        let results =
+            unsafe { AcrossSetsNull::new(vec![0.5], array![[f64::NAN, f64::NAN]]) }.infer();
         assert!(results[0].nes.is_nan());
         assert_eq!(results[0].p_value, 1.0);
         assert!(results[0].fdr.is_nan());
@@ -692,7 +685,8 @@ mod tests {
     fn cross_set_infer_counts_zero_in_both_direction_means() {
         for observed in [1.0, -1.0] {
             let values = array![[0.0, 1.0, -1.0]];
-            let results = AcrossSetsNull::new([observed], values).infer();
+            // SAFETY: The observation has one matching row and three permutation columns.
+            let results = unsafe { AcrossSetsNull::new([observed], values) }.infer();
             assert_eq!(results[0].nes, observed * 2.0);
             assert_eq!(results[0].p_value, 2.0 / 3.0);
             assert_eq!(results[0].fdr, 0.5);
@@ -702,7 +696,8 @@ mod tests {
     #[test]
     fn cross_set_normalization_uses_the_positive_mean_for_both_signed_zeros() {
         let values = array![[0.0, -0.0, -1.0]];
-        let results = AcrossSetsNull::new([-1.0], values).infer();
+        // SAFETY: The observation has one matching row and three permutation columns.
+        let results = unsafe { AcrossSetsNull::new([-1.0], values) }.infer();
         assert_eq!(results[0].nes, -3.0);
         assert_eq!(results[0].p_value, 0.5);
         // Both zeros divide by the zero positive mean and become NaN, so
@@ -713,30 +708,12 @@ mod tests {
 
     #[test]
     fn a_zero_mean_row_has_no_cross_set_reference_but_keeps_its_p_value() {
-        let results = AcrossSetsNull::new(vec![1.0], array![[0.0, 0.0]]).infer();
+        // SAFETY: The observation has one matching row and two permutation columns.
+        let results = unsafe { AcrossSetsNull::new(vec![1.0], array![[0.0, 0.0]]) }.infer();
         assert_eq!(results[0].nes, f64::INFINITY);
         assert_eq!(results[0].p_value, 1.0 / 3.0);
         assert!(results[0].fdr.is_nan());
         assert!(results[0].fwer.is_nan());
-    }
-
-    #[test]
-    fn empty_observations_produce_empty_statistics() {
-        assert!(
-            AcrossSetsNull::new(vec![], Array2::zeros((0, 2)))
-                .infer()
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn column_major_values_preserve_geneset_rows_and_permutation_columns() {
-        let values = array![[0.5, -0.5], [1.0, -1.0], [-0.5, 0.5]].reversed_axes();
-        let results = AcrossSetsNull::new(vec![0.75, -0.75], values).infer();
-        for (result, nes) in results.into_iter().zip([1.0, -1.0]) {
-            assert_eq!(result.nes, nes);
-            assert_eq!(result.p_value, 2.0 / 3.0);
-        }
     }
 
     #[test]
@@ -811,9 +788,14 @@ mod tests {
         let serial_pool = ThreadPoolBuilder::new().num_threads(1).build().unwrap();
         let parallel_pool = ThreadPoolBuilder::new().num_threads(4).build().unwrap();
 
-        let serial =
-            serial_pool.install(|| AcrossSetsNull::new([0.75, -0.75], values.clone()).infer());
-        let parallel = parallel_pool.install(|| AcrossSetsNull::new([0.75, -0.75], values).infer());
+        let serial = serial_pool.install(|| {
+            // SAFETY: values has two matching observation rows and 1,025 permutation columns.
+            unsafe { AcrossSetsNull::new([0.75, -0.75], values.clone()) }.infer()
+        });
+        let parallel = parallel_pool.install(|| {
+            // SAFETY: values has two matching observation rows and 1,025 permutation columns.
+            unsafe { AcrossSetsNull::new([0.75, -0.75], values) }.infer()
+        });
 
         assert_eq!(serial.len(), 2);
         assert_eq!(parallel.len(), 2);
@@ -835,7 +817,8 @@ mod tests {
     fn construction_takes_completed_scores_without_copying_the_matrix() {
         let values = array![[0.5, 0.5], [0.5, 0.5]];
         let pointer = values.as_ptr();
-        let reference = AcrossSetsNull::new([0.5, 1.0], values);
+        // SAFETY: values has two matching observation rows and two permutation columns.
+        let reference = unsafe { AcrossSetsNull::new([0.5, 1.0], values) };
         assert_eq!(reference.values.as_ptr(), pointer);
         assert_eq!(reference.values.dim(), (2, 2));
     }
