@@ -13,6 +13,7 @@ include = ["/src/**", "/Cargo.toml", "/Cargo.lock", "/LICENSE", "/README.md"]
 
 [dependencies]
 thiserror = "2.0.*"
+rustc-hash = "2.1.*"
 rayon = "1.10.*"
 rand = { version = "0.9.*", default-features = false, features = ["std"] }
 rand_chacha = "0.9.*"

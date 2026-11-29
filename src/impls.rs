@@ -201,11 +201,11 @@ fn finish(genesets: Vec<String>, diagnostic: Diagnostic, profiles: Vec<GseaProfi
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use ndarray::array;
     use rayon::ThreadPoolBuilder;
+    use rustc_hash::FxHashSet as HashSet;
 
     use super::*;
     use crate::GenePermutation;
@@ -215,7 +215,7 @@ mod tests {
     #[test]
     fn preranked_impl_consumes_sets_inside_the_configured_pool() {
         let genes = ["0", "1"].map(String::from);
-        let sets = [GeneSet::new("top".into(), HashSet::from([&genes[0]]))];
+        let sets = [GeneSet::new("top".into(), HashSet::from_iter([&genes[0]]))];
         let calls = AtomicUsize::new(0);
         let input = sets.iter().inspect(|_| {
             assert_eq!(rayon::current_num_threads(), 3);
@@ -246,8 +246,8 @@ mod tests {
         let genes = ["0", "1", "2"].map(String::from);
         let metrics = [2.0, 2.0, 1.0];
         let sets = [
-            GeneSet::new("last".into(), HashSet::from([&genes[2]])),
-            GeneSet::new("first".into(), HashSet::from([&genes[0]])),
+            GeneSet::new("last".into(), HashSet::from_iter([&genes[2]])),
+            GeneSet::new("first".into(), HashSet::from_iter([&genes[0]])),
         ];
         let mut config = PrerankedConfig::new();
         config.set_permutation(GenePermutation::Redrawn);
@@ -271,7 +271,7 @@ mod tests {
         let genes = ["0", "1", "2"].map(String::from);
         let values = array![[0.0, 2.0], [0.0, 2.0], [0.0, -1.0]];
         let study = PhenotypeStudy::new(&genes, &[false, true], values.view()).unwrap();
-        let sets = [GeneSet::new("up".into(), HashSet::from([&genes[0]]))];
+        let sets = [GeneSet::new("up".into(), HashSet::from_iter([&genes[0]]))];
         let mut config = PhenotypeBinaryConfig::new();
         config.set_iterations(4).unwrap();
         config.set_seed(73);

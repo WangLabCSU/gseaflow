@@ -15,10 +15,10 @@
 //! [`super::Enrichment::from_index`] to prepare scores at its current positions.
 
 use std::borrow::Borrow;
-use std::collections::HashMap;
 use std::hash::Hash;
 
 use rand::Rng;
+use rustc_hash::FxHashMap as HashMap;
 
 use super::{GeneRanking, GeneSet, Measure, PhenotypeStudy};
 
@@ -180,7 +180,7 @@ pub struct GeneSetIndex<'genes, G> {
 impl<'genes, G: Eq + Hash> GeneSetIndex<'genes, G> {
     /// Indexes `genes`, initially without any projected gene sets.
     pub(super) fn new(genes: &'genes [G]) -> Self {
-        let mut memberships: HashMap<&G, (usize, Vec<usize>)> = HashMap::new();
+        let mut memberships: HashMap<&G, (usize, Vec<usize>)> = HashMap::default();
         for gene in genes {
             memberships.entry(gene).or_default().0 += 1;
         }
@@ -270,10 +270,9 @@ impl<G> Clone for GeneSetIndex<'_, G> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
     use ndarray::array;
     use rand_chacha::{ChaCha8Rng, rand_core::SeedableRng};
+    use rustc_hash::FxHashSet as HashSet;
 
     use super::*;
     use crate::core::enrichment::AssayValues;
@@ -329,7 +328,7 @@ mod tests {
 
         {
             let member = String::from("A");
-            let set = GeneSet::new("set".into(), HashSet::from([&member]));
+            let set = GeneSet::new("set".into(), HashSet::from_iter([&member]));
             indexed.project(&set);
         }
 
@@ -490,7 +489,7 @@ mod tests {
 
         let genes = [101_u64, 102, 101];
         let mut index = GeneSetIndex::new(&genes);
-        let set = GeneSet::new("set".into(), HashSet::from([Accession(101)]));
+        let set = GeneSet::new("set".into(), HashSet::from_iter([Accession(101)]));
 
         index.project(&set);
 
@@ -600,11 +599,11 @@ mod tests {
         let mut index = GeneSetIndex::new(&genes);
         index.project(&GeneSet::new(
             "first".into(),
-            HashSet::from(["TP53", "absent"]),
+            HashSet::from_iter(["TP53", "absent"]),
         ));
         index.project(&GeneSet::new(
             "second".into(),
-            HashSet::from(["BRCA1", "TP53"]),
+            HashSet::from_iter(["BRCA1", "TP53"]),
         ));
 
         assert_eq!(index.set_sizes, [2, 3]);

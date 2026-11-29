@@ -206,10 +206,9 @@ impl<'genes, G: Eq + Hash> Enrichment<&'genes G> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
     use ndarray::array;
     use rayon::ThreadPoolBuilder;
+    use rustc_hash::FxHashSet as HashSet;
 
     use super::*;
     use crate::tests::{scores, study_for_metrics};
@@ -220,7 +219,7 @@ mod tests {
             .into_iter()
             .collect();
         let mut enrichment = Enrichment::new(ranking, &Exponent::new(1.0).unwrap());
-        let set = GeneSet::new("set".into(), HashSet::from([Box::new(101_u64)]));
+        let set = GeneSet::new("set".into(), HashSet::from_iter([Box::new(101_u64)]));
 
         enrichment.project(&set);
 
@@ -234,7 +233,7 @@ mod tests {
         let mut enrichment = Enrichment::new(ranking, &Exponent::new(1.0).unwrap());
 
         {
-            let set = GeneSet::new("set".into(), HashSet::from([String::from("A")]));
+            let set = GeneSet::new("set".into(), HashSet::from_iter([String::from("A")]));
             enrichment.project::<String, _>(&set);
         }
 
@@ -247,7 +246,7 @@ mod tests {
             .into_iter()
             .collect();
         let mut enrichment = Enrichment::new(ranking, &Exponent::new(1.0).unwrap());
-        let set = GeneSet::new("set".into(), HashSet::from([Box::new(101_u64)]));
+        let set = GeneSet::new("set".into(), HashSet::from_iter([Box::new(101_u64)]));
         let pool = ThreadPoolBuilder::new().num_threads(2).build().unwrap();
 
         pool.install(|| enrichment.project_par(&set));

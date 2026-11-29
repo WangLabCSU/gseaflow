@@ -16,9 +16,9 @@
 //! can also pass an iterator, such as `genesets.iter().filter(...)`. The report
 //! owns its results and can outlive all of these inputs.
 //!
-//! [`GeneSet::new`] takes a label and a [`HashSet`](std::collections::HashSet) of members. Identifiers can be
-//! strings, integers or your own types. For genes of type `G`, use members that
-//! implement `Borrow<G>`; both types need `Eq + Hash + Sync`. For example, `String`
+//! [`GeneSet::new`] takes a label and a [`HashSet`](rustc_hash::FxHashSet) of members.
+//! Identifiers can be strings, integers or your own types. For genes of type `G`,
+//! use members that implement `Borrow<G>`; both types need `Eq + Hash + Sync`. For example, `String`
 //! genes work with `String`, `&String` and `Box<String>` members, even when they
 //! come from separate storage. Matching uses their values.
 //!
@@ -104,13 +104,12 @@
 //! and metrics in matching order; the metrics do not need to be sorted.
 //!
 //! ```
-//! use std::collections::HashSet;
-//!
 //! use gseaflow::{preranked, GeneSet, PrerankedConfig};
+//! use rustc_hash::FxHashSet as HashSet;
 //!
 //! let genes = ["TP53", "BRCA1", "EGFR", "MYC", "KRAS", "PTEN"];
 //! let metrics = [3.0, 2.0, 1.0, -1.0, -2.0, -3.0];
-//! let genesets = [GeneSet::new("top".into(), HashSet::from(["TP53", "BRCA1"]))];
+//! let genesets = [GeneSet::new("top".into(), HashSet::from_iter(["TP53", "BRCA1"]))];
 //! let mut config = PrerankedConfig::new();
 //! config.set_seed(42);
 //! config.set_threads(2);
@@ -126,10 +125,9 @@
 //! group. Here, Welch's t statistic ranks genes by their group difference.
 //!
 //! ```
-//! use std::collections::HashSet;
-//!
 //! use gseaflow::{phenotype_binary, GeneSet, MetricBinary, PhenotypeBinaryConfig};
 //! use ndarray::array;
+//! use rustc_hash::FxHashSet as HashSet;
 //!
 //! let genes = ["TP53", "BRCA1", "EGFR"];
 //! let labels = [false, false, true, true];
@@ -138,7 +136,7 @@
 //!     [2.0, 3.0, 6.0, 7.0],
 //!     [7.0, 8.0, 2.0, 3.0],
 //! ];
-//! let genesets = [GeneSet::new("up".into(), HashSet::from(["TP53", "BRCA1"]))];
+//! let genesets = [GeneSet::new("up".into(), HashSet::from_iter(["TP53", "BRCA1"]))];
 //! let mut config = PhenotypeBinaryConfig::new();
 //! config.set_measure(MetricBinary::WelchT);
 //! config.set_seed(42);
@@ -155,15 +153,14 @@
 //! Spearman correlation to rank genes by association with those values.
 //!
 //! ```
-//! use std::collections::HashSet;
-//!
 //! use gseaflow::{phenotype_continuous, GeneSet, MetricContinuous, PhenotypeContinuousConfig};
 //! use ndarray::array;
+//! use rustc_hash::FxHashSet as HashSet;
 //!
 //! let genes = ["TP53", "BRCA1", "EGFR"];
 //! let values = [0.1, 0.2, 0.3];
 //! let array = array![[1.0, 2.0, 3.0], [3.0, 2.0, 1.0], [1.0, 3.0, 2.0]];
-//! let genesets = [GeneSet::new("associated".into(), HashSet::from(["TP53"]))];
+//! let genesets = [GeneSet::new("associated".into(), HashSet::from_iter(["TP53"]))];
 //! let mut config = PhenotypeContinuousConfig::new();
 //! config.set_measure(MetricContinuous::Spearman);
 //! config.set_seed(42);
@@ -216,12 +213,11 @@ pub use self::report::{Diagnostic, GseaReport};
 /// Gene sets can own members independently of the input genes:
 ///
 /// ```
-/// use std::collections::HashSet;
-///
 /// use gseaflow::{preranked, GeneSet, PrerankedConfig};
+/// use rustc_hash::FxHashSet as HashSet;
 ///
 /// let genes = ["TP53", "BRCA1", "EGFR"].map(String::from);
-/// let genesets = [GeneSet::new("top".into(), HashSet::from([String::from("TP53")]))];
+/// let genesets = [GeneSet::new("top".into(), HashSet::from_iter([String::from("TP53")]))];
 /// let mut config = PrerankedConfig::new();
 /// config.set_iterations(16)?;
 /// let report = preranked(&genes, &[3.0, 2.0, 1.0], &genesets, &config)?;
@@ -265,10 +261,9 @@ where
 /// # Examples
 ///
 /// ```
-/// use std::collections::HashSet;
-///
 /// use gseaflow::{phenotype_binary, PhenotypeBinaryConfig, GeneSet, MetricBinary};
 /// use ndarray::array;
+/// use rustc_hash::FxHashSet as HashSet;
 ///
 /// let array = array![[1.0, 3.0, 5.0, 7.0], [8.0, 10.0, 2.0, 4.0]];
 /// let genes = ["0", "1"];
@@ -276,7 +271,7 @@ where
 /// let mut config = PhenotypeBinaryConfig::new();
 /// config.set_seed(42);
 /// config.set_measure(MetricBinary::WelchT);
-/// let genesets = [GeneSet::new("up".into(), HashSet::from(["0"]))];
+/// let genesets = [GeneSet::new("up".into(), HashSet::from_iter(["0"]))];
 /// let result = phenotype_binary(&genes, &labels, array.view(), &genesets, &config)?;
 /// assert_eq!(result.profiles[0].0, "up");
 /// # Ok::<(), gseaflow::Error>(())
@@ -319,10 +314,9 @@ where
 /// # Examples
 ///
 /// ```
-/// use std::collections::HashSet;
-///
 /// use gseaflow::{phenotype_continuous, PhenotypeContinuousConfig, GeneSet, MetricContinuous};
 /// use ndarray::array;
+/// use rustc_hash::FxHashSet as HashSet;
 ///
 /// let genes = ["0", "1"];
 /// let array = array![[1.0, 2.0, 3.0], [3.0, 2.0, 1.0]];
@@ -330,7 +324,7 @@ where
 /// let mut config = PhenotypeContinuousConfig::new();
 /// config.set_measure(MetricContinuous::Spearman);
 /// config.set_iterations(100)?;
-/// let genesets = [GeneSet::new("up".into(), HashSet::from(["0"]))];
+/// let genesets = [GeneSet::new("up".into(), HashSet::from_iter(["0"]))];
 /// let report = phenotype_continuous(&genes, &values, array.view(), &genesets, &config)?;
 /// assert_eq!(report.profiles[0].1.enrichment.es, 1.0);
 /// # Ok::<(), gseaflow::Error>(())
@@ -353,9 +347,9 @@ where
 #[cfg(test)]
 mod tests {
     use std::borrow::Borrow;
-    use std::collections::HashSet;
 
     use ndarray::{ArrayView2, array};
+    use rustc_hash::FxHashSet as HashSet;
 
     use super::core::enrichment::AssayValues;
     use super::core::enrichment::{Enrichment, GeneRanking, Measure, PhenotypeStudy};
@@ -367,7 +361,7 @@ mod tests {
         let members = [String::from("A"), String::from("absent")];
         let genesets = [GeneSet::new(
             "top".into(),
-            HashSet::from(members.each_ref()),
+            HashSet::from_iter(members.each_ref()),
         )];
         let mut config = PrerankedConfig::new();
         config.set_iterations(8).unwrap();
@@ -388,7 +382,7 @@ mod tests {
         let mut config = PrerankedConfig::new();
         config.set_iterations(2).unwrap();
         config.set_threads(1);
-        let genesets = [GeneSet::new("top".into(), HashSet::from(["first"]))];
+        let genesets = [GeneSet::new("top".into(), HashSet::from_iter(["first"]))];
 
         let report = preranked(&genes, &metrics, genesets, &config).unwrap();
 
@@ -400,9 +394,9 @@ mod tests {
     fn preranked_pairs_statistics_with_gene_set_labels_in_input_order() {
         let genes = ["A", "B", "C", "D"];
         let genesets = [
-            GeneSet::new("z".into(), HashSet::from(["A"])),
-            GeneSet::new("a".into(), HashSet::from(["A", "C"])),
-            GeneSet::new("m".into(), HashSet::from(["D"])),
+            GeneSet::new("z".into(), HashSet::from_iter(["A"])),
+            GeneSet::new("a".into(), HashSet::from_iter(["A", "C"])),
+            GeneSet::new("m".into(), HashSet::from_iter(["D"])),
         ];
         let mut config = PrerankedConfig::new();
         config.set_seed(17);
@@ -451,7 +445,7 @@ mod tests {
     #[test]
     fn preranked_uses_the_final_configured_exponent() {
         let genes = ["A", "B", "C"];
-        let genesets = [GeneSet::new("ends".into(), HashSet::from(["A", "C"]))];
+        let genesets = [GeneSet::new("ends".into(), HashSet::from_iter(["A", "C"]))];
         let mut config = PrerankedConfig::new();
         config.set_threads(1);
         config.set_iterations(8).unwrap();
@@ -468,10 +462,10 @@ mod tests {
     fn preranked_retains_unavailable_sets_in_input_order() {
         let genes = ["top", "zero", "missing"];
         let genesets = [
-            GeneSet::new("absent".into(), HashSet::from(["missing"])),
-            GeneSet::new("full".into(), HashSet::from(["top", "zero"])),
-            GeneSet::new("repeated".into(), HashSet::from(["zero"])),
-            GeneSet::new("repeated".into(), HashSet::from(["top"])),
+            GeneSet::new("absent".into(), HashSet::from_iter(["missing"])),
+            GeneSet::new("full".into(), HashSet::from_iter(["top", "zero"])),
+            GeneSet::new("repeated".into(), HashSet::from_iter(["zero"])),
+            GeneSet::new("repeated".into(), HashSet::from_iter(["top"])),
         ];
         let mut config = PrerankedConfig::new();
         config.set_threads(1);
@@ -502,7 +496,7 @@ mod tests {
 
     #[test]
     fn preranked_retains_sets_for_an_empty_ranking() {
-        let genesets = [GeneSet::new("absent".into(), HashSet::from(["A"]))];
+        let genesets = [GeneSet::new("absent".into(), HashSet::from_iter(["A"]))];
         let mut config = PrerankedConfig::new();
         config.set_threads(1);
         config.set_iterations(1).unwrap();
@@ -539,7 +533,7 @@ mod tests {
     #[test]
     fn preranked_disabling_correction_keeps_nes_and_nominal_p() {
         let genes = ["A", "B", "C", "D"];
-        let genesets = [GeneSet::new("top".into(), HashSet::from(["A", "B"]))];
+        let genesets = [GeneSet::new("top".into(), HashSet::from_iter(["A", "B"]))];
         let mut config = PrerankedConfig::new();
         config.set_threads(1);
         config.set_iterations(1025).unwrap();
@@ -562,8 +556,8 @@ mod tests {
     fn preranked_results_do_not_depend_on_thread_count() {
         let genes = ["A", "B", "C", "D"];
         let genesets = [
-            GeneSet::new("top".into(), HashSet::from(["A", "B"])),
-            GeneSet::new("bottom".into(), HashSet::from(["C", "D"])),
+            GeneSet::new("top".into(), HashSet::from_iter(["A", "B"])),
+            GeneSet::new("bottom".into(), HashSet::from_iter(["C", "D"])),
         ];
         for permutation in [
             GenePermutation::Prefix,
@@ -608,7 +602,7 @@ mod tests {
     fn phenotype_binary_matches_members_from_independent_storage() {
         let genes = ["A", "B", "C"].map(String::from);
         let member = String::from("A");
-        let genesets = [GeneSet::new("top".into(), HashSet::from([member]))];
+        let genesets = [GeneSet::new("top".into(), HashSet::from_iter([member]))];
         let array = array![[0.0, 3.0], [0.0, 2.0], [0.0, 1.0]];
         let mut config = PhenotypeBinaryConfig::new();
         config.set_iterations(8).unwrap();
@@ -629,7 +623,7 @@ mod tests {
 
         let genesets = [GeneSet::new(
             "ends".into(),
-            HashSet::from([&genes[0], &genes[2]]),
+            HashSet::from_iter([&genes[0], &genes[2]]),
         )];
         let mut config = PhenotypeBinaryConfig::new();
         config.set_seed(42);
@@ -651,8 +645,8 @@ mod tests {
         let genes = ["A", "B", "C", "D"];
         let values = array![[0.0, 3.0], [0.0, 2.0], [0.0, -1.0], [0.0, -2.0]];
         let genesets = [
-            GeneSet::new("z".into(), HashSet::from(["D"])),
-            GeneSet::new("a".into(), HashSet::from(["A", "C"])),
+            GeneSet::new("z".into(), HashSet::from_iter(["D"])),
+            GeneSet::new("a".into(), HashSet::from_iter(["A", "C"])),
         ];
         let mut config = PhenotypeBinaryConfig::new();
         config.set_seed(17);
@@ -686,7 +680,7 @@ mod tests {
             [0.0, 1.0, 4.0, 5.0],
             [0.0, 2.0, 1.0, 3.0]
         ];
-        let genesets = [GeneSet::new("B".into(), HashSet::from(["B"]))];
+        let genesets = [GeneSet::new("B".into(), HashSet::from_iter(["B"]))];
         for (measure, es, ties) in [
             (MetricBinary::MeanDifference, -0.5, 1),
             (MetricBinary::WelchT, 1.0, 0),
@@ -734,7 +728,7 @@ mod tests {
     #[test]
     fn phenotype_binary_retains_sets_when_welch_metrics_are_all_nan() {
         let array = array![[1.0, 3.0]];
-        let genesets = [GeneSet::new("A".into(), HashSet::from(["A"]))];
+        let genesets = [GeneSet::new("A".into(), HashSet::from_iter(["A"]))];
         let mut config = PhenotypeBinaryConfig::new();
         config.set_threads(1);
         config.set_iterations(8).unwrap();
@@ -757,7 +751,7 @@ mod tests {
             [0.0, 0.0, 2.0, 2.0],
             [1.0, 1.0, 0.0, 0.0]
         ];
-        let genesets = [GeneSet::new("up".into(), HashSet::from(["A", "B"]))];
+        let genesets = [GeneSet::new("up".into(), HashSet::from_iter(["A", "B"]))];
         for correction in [false, true] {
             let mut config = PhenotypeBinaryConfig::new();
             config.set_threads(1);
@@ -793,7 +787,7 @@ mod tests {
     fn phenotype_binary_gene_permutations_match_supplied_mean_differences() {
         let genes = ["A", "B", "C", "D"];
         let array = array![[0.0, 3.0], [0.0, 2.0], [0.0, -1.0], [0.0, -2.0]];
-        let genesets = [GeneSet::new("ends".into(), HashSet::from(["A", "D"]))];
+        let genesets = [GeneSet::new("ends".into(), HashSet::from_iter(["A", "D"]))];
         for permutation in [
             GenePermutation::Prefix,
             GenePermutation::Shuffle,
@@ -822,7 +816,7 @@ mod tests {
 
     #[test]
     fn phenotype_binary_accepts_zero_samples() {
-        let genesets = [GeneSet::new("A".into(), HashSet::from(["A"]))];
+        let genesets = [GeneSet::new("A".into(), HashSet::from_iter(["A"]))];
         let array = ArrayView2::from_shape((1, 0), &[]).unwrap();
         let mut config = PhenotypeBinaryConfig::new();
         config.set_threads(1);
@@ -840,7 +834,10 @@ mod tests {
     fn phenotype_continuous_uses_the_configured_metric() {
         let genes = ["0", "1", "2"].map(String::from);
         let measurements = array![[1.0, 2.0, 3.0], [3.0, 2.0, 1.0], [1.0, 3.0, 2.0]];
-        let genesets = [GeneSet::new("matching".into(), HashSet::from([&genes[0]]))];
+        let genesets = [GeneSet::new(
+            "matching".into(),
+            HashSet::from_iter([&genes[0]]),
+        )];
         for (metric, expected) in [
             (MetricContinuous::Pearson, 1.0),
             (MetricContinuous::Spearman, 1.0),
@@ -868,7 +865,7 @@ mod tests {
     fn phenotype_continuous_shuffle_is_reproducible_across_worker_counts() {
         let genes = ["A", "B", "C"];
         let measurements = array![[1.0, 2.0, 3.0], [3.0, 2.0, 1.0], [1.0, 3.0, 2.0]];
-        let genesets = [GeneSet::new("up".into(), HashSet::from(["A"]))];
+        let genesets = [GeneSet::new("up".into(), HashSet::from_iter(["A"]))];
         let mut config = PhenotypeContinuousConfig::new();
         config.set_iterations(32).unwrap();
         config.set_seed(87);

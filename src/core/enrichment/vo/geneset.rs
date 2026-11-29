@@ -1,6 +1,7 @@
 use std::borrow::Borrow;
-use std::collections::HashSet;
 use std::hash::Hash;
+
+use rustc_hash::FxHashSet as HashSet;
 
 /// A labelled gene set.
 ///
@@ -20,11 +21,10 @@ impl<M> GeneSet<M> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::HashSet;
-    ///
     /// use gseaflow::GeneSet;
+    /// use rustc_hash::FxHashSet as HashSet;
     ///
-    /// let members = HashSet::from(["TP53", "BRCA1"]);
+    /// let members = HashSet::from_iter(["TP53", "BRCA1"]);
     /// let geneset = GeneSet::new("example".into(), members);
     /// assert_eq!(geneset.len(), 2);
     /// ```
@@ -60,11 +60,10 @@ impl<M> GeneSet<M> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::HashSet;
-    ///
     /// use gseaflow::GeneSet;
+    /// use rustc_hash::FxHashSet as HashSet;
     ///
-    /// let geneset = GeneSet::new("example".into(), HashSet::from([String::from("TP53")]));
+    /// let geneset = GeneSet::new("example".into(), HashSet::from_iter([String::from("TP53")]));
     /// assert!(geneset.contains("TP53"));
     /// assert!(!geneset.contains("BRCA1"));
     /// ```
@@ -95,7 +94,7 @@ mod tests {
 
     #[test]
     fn new_keeps_the_supplied_members_without_rebuilding_the_set() {
-        let members = HashSet::from([String::from("TP53")]);
+        let members = HashSet::from_iter([String::from("TP53")]);
         let member = members.iter().next().unwrap() as *const String;
 
         let set = GeneSet::new("set".into(), members);
@@ -107,7 +106,7 @@ mod tests {
     #[test]
     fn new_keeps_borrowed_member_text() {
         let name = String::from("TP53");
-        let members = HashSet::from([name.as_str()]);
+        let members = HashSet::from_iter([name.as_str()]);
 
         let set = GeneSet::new("set".into(), members);
 
@@ -118,7 +117,7 @@ mod tests {
 
     #[test]
     fn contains_matches_a_borrowed_query_against_an_owned_member() {
-        let geneset = GeneSet::new("set".into(), HashSet::from([String::from("TP53")]));
+        let geneset = GeneSet::new("set".into(), HashSet::from_iter([String::from("TP53")]));
 
         assert!(geneset.contains("TP53"));
         assert!(!geneset.contains("BRCA1"));
@@ -126,9 +125,9 @@ mod tests {
 
     #[test]
     fn equality_compares_members_independently_of_insertion_order() {
-        let first = GeneSet::new("set".into(), HashSet::from([1, 2]));
-        let same = GeneSet::new("set".into(), HashSet::from([2, 1]));
-        let different = GeneSet::new("set".into(), HashSet::from([1, 3]));
+        let first = GeneSet::new("set".into(), HashSet::from_iter([1, 2]));
+        let same = GeneSet::new("set".into(), HashSet::from_iter([2, 1]));
+        let different = GeneSet::new("set".into(), HashSet::from_iter([1, 3]));
 
         assert_eq!(first, same);
         assert_ne!(first, different);
@@ -136,8 +135,8 @@ mod tests {
 
     #[test]
     fn equality_distinguishes_labels() {
-        let first = GeneSet::new("first".into(), HashSet::from([1]));
-        let second = GeneSet::new("second".into(), HashSet::from([1]));
+        let first = GeneSet::new("first".into(), HashSet::from_iter([1]));
+        let second = GeneSet::new("second".into(), HashSet::from_iter([1]));
 
         assert_ne!(first, second);
     }
