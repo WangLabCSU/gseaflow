@@ -1,0 +1,19 @@
+[package]
+name = "gseaflow"
+version = "0.0.1"
+edition = "2024"
+description = "A Rust library for gene set enrichment analysis (GSEA)"
+authors = ["Yun Peng <pengyun.me@outlook.com>"]
+license = "MIT"
+repository = "https://github.com/WangLabCSU/gseaflow"
+readme = "README.md"
+keywords = ["gsea", "bioinformatics", "enrichment", "gene-expression"]
+categories = ["science::bioinformatics"]
+include = ["/src/**", "/Cargo.toml", "/Cargo.lock", "/LICENSE", "/README.md"]
+
+[dependencies]
+thiserror = "2.0.*"
+rayon = "1.10.*"
+rand = { version = "0.9.*", default-features = false, features = ["std"] }
+rand_chacha = "0.9.*"
+ndarray = { version = "0.17.*", features = ["rayon"] }
