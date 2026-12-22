@@ -2,9 +2,11 @@
 
 mod gene;
 mod infer;
+mod permutation;
 mod phenotype;
-mod vo;
+mod profile;
 
 pub use self::gene::GenePermuting;
+pub use self::permutation::{GenePermutation, Permutation, PhenotypePermutation};
 pub use self::phenotype::PhenotypePermuting;
-pub use self::vo::{GseaProfile, Stats};
+pub use self::profile::{GseaProfile, Stats};

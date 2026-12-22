@@ -26,7 +26,7 @@ impl<'weights, 'walk> Shuffle<'weights, 'walk> {
     /// # Contract
     /// `weights` must be nonnegative and contain no NaN. Its length must match
     /// the ranking length of every item in `walks`.
-    pub(in crate::core::enrichment) fn new<R: Rng + ?Sized>(
+    pub(in crate::domain::enrichment) fn new<R: Rng + ?Sized>(
         weights: &'weights [f64],
         walks: &'walk [EnrichmentWalk],
         rng: &mut R,

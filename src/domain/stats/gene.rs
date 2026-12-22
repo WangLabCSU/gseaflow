@@ -1,8 +1,8 @@
 use std::num::NonZeroUsize;
 
-use super::GseaProfile;
 use super::infer::{AcrossSet, Infer, PerSet};
-use crate::core::enrichment::{Enrichment, GenePermutation};
+use super::{GenePermutation, GseaProfile};
+use crate::domain::enrichment::Enrichment;
 
 /// Computes observed profiles and statistics using gene permutations.
 #[derive(Debug, Clone)]
@@ -70,8 +70,8 @@ impl<G: Sync> GenePermuting<G> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::enrichment::{Exponent, GeneSet};
-    use crate::core::stats::Stats;
+    use crate::domain::ranking::{Exponent, GeneSet};
+    use crate::domain::stats::Stats;
     use crate::tests::{enrichment, scores};
 
     #[test]

@@ -1,4 +1,4 @@
-use crate::core::stats::GseaProfile;
+use crate::domain::stats::GseaProfile;
 
 /// Gene set results and ranking diagnostics from one GSEA analysis.
 #[derive(Debug, Clone, PartialEq)]

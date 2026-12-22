@@ -175,22 +175,20 @@ use std::hash::Hash;
 
 use ndarray::ArrayView2;
 
-mod config;
-mod core;
+mod application;
+mod domain;
 mod error;
-mod impls;
-mod report;
 
-pub use self::config::{
-    MetricBinary, MetricContinuous, PhenotypeBinaryConfig, PhenotypeContinuousConfig,
-    PrerankedConfig,
+pub use self::application::{
+    Diagnostic, GseaReport, PhenotypeBinaryConfig, PhenotypeContinuousConfig, PrerankedConfig,
 };
-pub use self::core::enrichment::{
-    EnrichmentProfile, Exponent, GenePermutation, GeneSet, Permutation, PhenotypePermutation,
+pub use self::domain::enrichment::EnrichmentProfile;
+pub use self::domain::phenotype::{MetricBinary, MetricContinuous};
+pub use self::domain::ranking::{Exponent, GeneSet};
+pub use self::domain::stats::{
+    GenePermutation, GseaProfile, Permutation, PhenotypePermutation, Stats,
 };
-pub use self::core::stats::{GseaProfile, Stats};
 pub use self::error::Error;
-pub use self::report::{Diagnostic, GseaReport};
 
 /// Performs GSEA using supplied per-gene metric values.
 ///
@@ -235,7 +233,7 @@ where
     M: Borrow<G> + Eq + Hash + Sync,
     S: AsRef<GeneSet<M>>,
 {
-    impls::preranked_impl(genes, metrics, genesets, config)
+    application::preranked_impl(genes, metrics, genesets, config)
 }
 
 /// Performs GSEA by comparing two phenotype groups.
@@ -288,7 +286,7 @@ where
     M: Borrow<G> + Eq + Hash + Sync,
     S: AsRef<GeneSet<M>>,
 {
-    impls::phenotype_binary_impl(genes, labels, array, genesets, config)
+    application::phenotype_binary_impl(genes, labels, array, genesets, config)
 }
 
 /// Performs GSEA using continuous phenotype values.
@@ -341,7 +339,7 @@ where
     M: Borrow<G> + Eq + Hash + Sync,
     S: AsRef<GeneSet<M>>,
 {
-    impls::phenotype_continuous_impl(genes, values, array, genesets, config)
+    application::phenotype_continuous_impl(genes, values, array, genesets, config)
 }
 
 #[cfg(test)]
@@ -351,8 +349,9 @@ mod tests {
     use ndarray::{ArrayView2, array};
     use rustc_hash::FxHashSet as HashSet;
 
-    use super::core::enrichment::AssayValues;
-    use super::core::enrichment::{Enrichment, GeneRanking, Measure, PhenotypeStudy};
+    use super::domain::enrichment::Enrichment;
+    use super::domain::phenotype::{AssayValues, Measure, PhenotypeStudy};
+    use super::domain::ranking::GeneRanking;
     use super::*;
 
     #[test]

@@ -1,20 +1,28 @@
+//! Application layer: use-case orchestration, request configurations, and report DTOs.
+
 use std::borrow::Borrow;
 use std::hash::Hash;
 use std::num::NonZeroUsize;
 
 use ndarray::ArrayView2;
 
-use crate::config::{
-    MetricBinary, MetricContinuous, PhenotypeBinaryConfig, PhenotypeConfig,
-    PhenotypeContinuousConfig, PrerankedConfig,
+mod config;
+mod report;
+
+pub use self::config::{PhenotypeBinaryConfig, PhenotypeContinuousConfig, PrerankedConfig};
+pub use self::report::{Diagnostic, GseaReport};
+
+use self::config::PhenotypeConfig;
+use crate::Error;
+use crate::domain::enrichment::{Enrichment, IndexedStudy};
+use crate::domain::phenotype::{
+    Cosine, Euclidean, Log2Ratio, Manhattan, MeanDifference, Measure, MetricBinary,
+    MetricContinuous, Pearson, PhenotypeStudy, Ratio, SignalToNoise, Spearman, TTest, WelchT,
 };
-use crate::core::enrichment::{
-    Cosine, Enrichment, Euclidean, Exponent, GenePermutation, GeneRanking, IndexedStudy, Log2Ratio,
-    Manhattan, MeanDifference, Measure, Pearson, Permutation, PhenotypeStudy, Ratio, SignalToNoise,
-    Spearman, TTest, WelchT,
+use crate::domain::ranking::{Exponent, GeneRanking, GeneSet};
+use crate::domain::stats::{
+    GenePermutation, GenePermuting, GseaProfile, Permutation, PhenotypePermuting,
 };
-use crate::core::stats::{GenePermuting, PhenotypePermuting};
-use crate::{Diagnostic, Error, GeneSet, GseaProfile, GseaReport};
 
 pub(super) fn preranked_impl<G, M, S>(
     genes: &[G],
@@ -209,8 +217,7 @@ mod tests {
 
     use super::*;
     use crate::GenePermutation;
-    use crate::core::enrichment::AssayValues;
-    use crate::core::enrichment::MeanDifference;
+    use crate::domain::phenotype::{AssayValues, MeanDifference};
 
     #[test]
     fn preranked_impl_consumes_sets_inside_the_configured_pool() {

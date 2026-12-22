@@ -1,6 +1,6 @@
 //! Enrichment profiles and statistics.
 
-use crate::core::enrichment::EnrichmentProfile;
+use crate::domain::enrichment::EnrichmentProfile;
 
 /// Enrichment profile and permutation statistics for one gene set.
 #[derive(Debug, Clone, PartialEq)]

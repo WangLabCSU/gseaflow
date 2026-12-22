@@ -7,26 +7,20 @@ use rand::Rng;
 use rayon::prelude::*;
 
 mod index;
-mod phenotype;
+mod profile;
 mod resample;
-mod vo;
 mod walk;
 mod walks;
 mod walks_par;
 
 pub use self::index::{IndexedRanking, IndexedStudy};
-pub use self::phenotype::{
-    AssayValues, Cosine, Euclidean, Log2Ratio, Manhattan, MeanDifference, Measure, Pearson,
-    PhenotypeStudy, Ratio, SignalToNoise, Spearman, TTest, WelchT,
-};
+pub use self::profile::EnrichmentProfile;
 pub use self::resample::{Prefix, Redrawn, Shuffle};
-pub use self::vo::{
-    EnrichmentProfile, Exponent, GenePermutation, GeneRanking, GeneSet, Permutation,
-    PhenotypePermutation,
-};
 pub use self::walk::EnrichmentWalk;
 pub use self::walks::Walks;
 pub use self::walks_par::WalksPar;
+
+use crate::domain::ranking::{Exponent, GeneRanking, GeneSet};
 
 /// A weighted ranking with matched gene sets for enrichment scoring.
 ///
@@ -211,6 +205,7 @@ mod tests {
     use rustc_hash::FxHashSet as HashSet;
 
     use super::*;
+    use crate::domain::phenotype::{AssayValues, Measure, PhenotypeStudy};
     use crate::tests::{scores, study_for_metrics};
 
     #[test]

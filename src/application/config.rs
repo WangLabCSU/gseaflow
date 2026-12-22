@@ -1,7 +1,9 @@
 use std::num::NonZeroUsize;
 
 use crate::Error;
-use crate::core::enrichment::{Exponent, GenePermutation, Permutation, PhenotypePermutation};
+use crate::domain::phenotype::{MetricBinary, MetricContinuous};
+use crate::domain::ranking::Exponent;
+use crate::domain::stats::{GenePermutation, Permutation, PhenotypePermutation};
 
 macro_rules! impl_config {
     ($config:ident $(<$metric:ident>)?) => {
@@ -175,64 +177,6 @@ impl Default for PhenotypeInnerConfig {
             permutation: PhenotypePermutation::default().into(),
         }
     }
-}
-
-/// Ranking metrics for comparing two phenotype groups.
-///
-/// Group 1 contains samples labelled `true`; group 0 contains samples labelled
-/// `false`. Each gene is evaluated separately, omitting NaN measurements from
-/// its group statistics. A gene with a NaN metric is omitted from the ranking.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub enum MetricBinary {
-    /// Mean of the true-labelled group minus mean of the false-labelled group.
-    /// An empty group produces NaN.
-    #[default]
-    MeanDifference,
-    /// Difference of group means divided by `sqrt(s1²/n1 + s0²/n0)`.
-    /// `s²` is the sample variance and `n` the non-NaN measurement count in each group.
-    /// Fewer than two non-NaN measurements in either group produces NaN.
-    WelchT,
-    /// Difference of group means divided by the sum of their standard deviations.
-    /// Each standard deviation is at least 20% of the absolute group mean,
-    /// or 0.2 when the mean is within 1e-9 of zero. An empty group produces NaN;
-    /// a group with one measurement uses this lower bound.
-    SignalToNoise,
-    /// Welch's t statistic with the standard-deviation lower bound described
-    /// by [`Self::SignalToNoise`]. An empty group produces NaN;
-    /// a group with one measurement uses this lower bound.
-    TTest,
-    /// Mean of the true-labelled group divided by the mean of the false-labelled group.
-    /// An empty group produces NaN.
-    Ratio,
-    /// Base-two logarithm of the true-to-false group mean ratio.
-    /// An empty group or a negative ratio produces NaN; a zero ratio produces negative infinity.
-    Log2Ratio,
-}
-
-/// Ranking metrics relating gene measurements to continuous phenotype values.
-///
-/// All metrics are ranked in descending order. For distance metrics, larger
-/// values mean greater dissimilarity. Samples with NaN values are not removed;
-/// a resulting NaN metric excludes that gene from the ranking.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub enum MetricContinuous {
-    /// Pearson correlation between measurements and phenotype values.
-    /// A NaN input, fewer than two samples, or a constant vector produces NaN.
-    #[default]
-    Pearson,
-    /// Spearman rank correlation between measurements and phenotype values.
-    /// Ties receive their average rank, including repeated infinities.
-    /// A NaN input, fewer than two samples, or a constant vector produces NaN.
-    Spearman,
-    /// Cosine distance, `1 - dot(x, y) / (norm(x) * norm(y))`.
-    /// A NaN input, no samples, or a zero vector produces NaN.
-    Cosine,
-    /// Euclidean distance between measurements and phenotype values.
-    /// A NaN input produces NaN; no samples produces zero.
-    Euclidean,
-    /// Manhattan distance between measurements and phenotype values.
-    /// A NaN input produces NaN; no samples produces zero.
-    Manhattan,
 }
 
 impl_config!(PhenotypeConfig<M>, config.config);

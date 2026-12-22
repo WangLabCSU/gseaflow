@@ -9,31 +9,31 @@ pub struct Error {
 }
 
 impl Error {
-    pub(super) fn zero_iterations() -> Self {
+    pub(crate) fn zero_iterations() -> Self {
         Self {
             repr: ErrorRepr::ZeroIterations,
         }
     }
 
-    pub(super) fn invalid_exponent(value: f64) -> Self {
+    pub(crate) fn invalid_exponent(value: f64) -> Self {
         Self {
             repr: ErrorRepr::InvalidExponent { value },
         }
     }
 
-    pub(super) fn ranking_length_mismatch(genes: usize, metrics: usize) -> Self {
+    pub(crate) fn ranking_length_mismatch(genes: usize, metrics: usize) -> Self {
         Self {
             repr: ErrorRepr::RankingLengthMismatch { genes, metrics },
         }
     }
 
-    pub(super) fn gene_count_mismatch(genes: usize, rows: usize) -> Self {
+    pub(crate) fn gene_count_mismatch(genes: usize, rows: usize) -> Self {
         Self {
             repr: ErrorRepr::GeneCountMismatch { genes, rows },
         }
     }
 
-    pub(super) fn phenotype_count_mismatch(phenotypes: usize, columns: usize) -> Self {
+    pub(crate) fn phenotype_count_mismatch(phenotypes: usize, columns: usize) -> Self {
         Self {
             repr: ErrorRepr::PhenotypeCountMismatch {
                 phenotypes,

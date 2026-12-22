@@ -6,11 +6,11 @@ use rand::{Rng, seq::SliceRandom};
 mod measure;
 
 pub use self::measure::{
-    Cosine, Euclidean, Log2Ratio, Manhattan, MeanDifference, Measure, Pearson, Ratio,
-    SignalToNoise, Spearman, TTest, WelchT,
+    Cosine, Euclidean, Log2Ratio, Manhattan, MeanDifference, Measure, MetricBinary,
+    MetricContinuous, Pearson, Ratio, SignalToNoise, Spearman, TTest, WelchT,
 };
 
-use super::GeneRanking;
+use crate::domain::ranking::GeneRanking;
 use crate::error::Error;
 
 /// Computes gene rankings from measurements and phenotype values.

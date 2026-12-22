@@ -12,7 +12,7 @@ mod nominal;
 use self::across::AcrossSetsNull;
 use self::nominal::Null;
 use super::{GseaProfile, Stats};
-use crate::core::enrichment::{Enrichment, EnrichmentProfile};
+use crate::domain::enrichment::{Enrichment, EnrichmentProfile};
 
 // A generic method lets one statistics strategy accept all concrete draw types.
 pub(super) trait Infer {
@@ -202,8 +202,7 @@ mod tests {
     use rayon::ThreadPoolBuilder;
 
     use super::*;
-    use crate::core::enrichment::Exponent;
-    use crate::core::enrichment::GeneSet;
+    use crate::domain::ranking::{Exponent, GeneSet};
     use crate::tests::{enrichment, scores};
 
     #[test]

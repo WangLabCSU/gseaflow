@@ -1,11 +1,11 @@
 use std::hash::Hash;
 use std::num::NonZeroUsize;
 
-use super::GseaProfile;
 use super::infer::{AcrossSet, Infer, PerSet};
-use crate::core::enrichment::{
-    Enrichment, Exponent, IndexedRanking, IndexedStudy, Measure, PhenotypePermutation,
-};
+use super::{GseaProfile, PhenotypePermutation};
+use crate::domain::enrichment::{Enrichment, IndexedRanking, IndexedStudy};
+use crate::domain::phenotype::Measure;
+use crate::domain::ranking::Exponent;
 
 /// Computes observed profiles and statistics using phenotype permutations.
 #[derive(Debug)]
@@ -128,8 +128,9 @@ mod tests {
     use rustc_hash::FxHashSet as HashSet;
 
     use super::*;
-    use crate::core::enrichment::{AssayValues, GeneSet, MeanDifference, PhenotypeStudy};
-    use crate::core::stats::Stats;
+    use crate::domain::phenotype::{AssayValues, MeanDifference, PhenotypeStudy};
+    use crate::domain::ranking::GeneSet;
+    use crate::domain::stats::Stats;
 
     #[test]
     fn new_caches_the_observed_ranking_for_repeated_access() {

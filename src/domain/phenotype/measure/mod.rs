@@ -3,10 +3,12 @@
 mod binary;
 mod continuous;
 
-pub use self::binary::{Log2Ratio, MeanDifference, Ratio, SignalToNoise, TTest, WelchT};
-pub use self::continuous::{Cosine, Euclidean, Manhattan, Pearson, Spearman};
+pub use self::binary::{
+    Log2Ratio, MeanDifference, MetricBinary, Ratio, SignalToNoise, TTest, WelchT,
+};
+pub use self::continuous::{Cosine, Euclidean, Manhattan, MetricContinuous, Pearson, Spearman};
 
-use crate::core::enrichment::AssayValues;
+use crate::domain::phenotype::AssayValues;
 
 /// Computes a ranking metric for one gene and its phenotype values.
 /// Implementations define how sample sizes and nonfinite measurements affect the metric.

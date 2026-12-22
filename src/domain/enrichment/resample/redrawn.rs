@@ -27,7 +27,7 @@ impl<'weights, 'walk, R: Rng> Redrawn<'weights, 'walk, R> {
     /// # Contract
     /// `weights` must be nonnegative and contain no NaN. Its length must match
     /// the ranking length of every item in `walks`.
-    pub(in crate::core::enrichment) fn new(
+    pub(in crate::domain::enrichment) fn new(
         weights: &'weights [f64],
         walks: &'walk [EnrichmentWalk],
         rng: R,
