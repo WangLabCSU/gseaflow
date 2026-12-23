@@ -43,8 +43,26 @@ impl<G> Enrichment<G> {
     /// Scoring follows the input ranking order, with weights `abs(metric)^exponent`.
     pub fn new(ranking: GeneRanking<G>, exponent: &Exponent) -> Self {
         let (genes, mut weights) = ranking.into_parts();
-        for weight in &mut weights {
-            *weight = weight.abs().powf(exponent.value());
+        let exponent = exponent.value();
+        // Hoist common exponents out of the loop to avoid libm powf calls and
+        // allow auto-vectorization; abs, squaring, and sqrt match powf for
+        // +0.0, +inf, overflow, and NaN.
+        if exponent == 1.0 {
+            for weight in &mut weights {
+                *weight = weight.abs();
+            }
+        } else if exponent == 2.0 {
+            for weight in &mut weights {
+                *weight *= *weight;
+            }
+        } else if exponent == 0.5 {
+            for weight in &mut weights {
+                *weight = weight.abs().sqrt();
+            }
+        } else {
+            for weight in &mut weights {
+                *weight = weight.abs().powf(exponent);
+            }
         }
         Self {
             genes,
@@ -335,6 +353,20 @@ mod tests {
     fn new_squares_absolute_metrics() {
         let data = Enrichment::new(scores(&[2.0, 0.0, -1.0]), &Exponent::new(2.0).unwrap());
         assert_eq!(data.weights, [4.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn new_handles_half_and_general_exponents_with_signed_zero_and_infinities() {
+        let half = Enrichment::new(
+            scores(&[f64::INFINITY, 4.0, -0.0, -9.0, f64::NEG_INFINITY]),
+            &Exponent::new(0.5).unwrap(),
+        );
+        assert_eq!(half.weights, [f64::INFINITY, 2.0, 0.0, 3.0, f64::INFINITY]);
+        assert!(half.weights[2].is_sign_positive());
+
+        let general = Enrichment::new(scores(&[4.0, -0.0, -4.0]), &Exponent::new(1.5).unwrap());
+        assert_eq!(general.weights, [8.0, 0.0, 8.0]);
+        assert!(general.weights[1].is_sign_positive());
     }
 
     #[test]
