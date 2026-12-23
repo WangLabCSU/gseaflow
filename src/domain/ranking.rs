@@ -76,9 +76,18 @@ impl<G> GeneRanking<G> {
 impl<G> FromIterator<(G, f64)> for GeneRanking<G> {
     /// Collects a ranking, removing NaN entries and sorting the rest.
     fn from_iter<T: IntoIterator<Item = (G, f64)>>(iter: T) -> Self {
-        // Keep the input item type while sorting. Convert to stored genes and metrics
-        // only for retained entries, after their order is fixed.
-        let mut entries: Vec<_> = iter.into_iter().filter(|entry| !entry.1.is_nan()).collect();
+        // Iterator::filter resets size_hint().0 to 0, so filter().collect()
+        // would grow entries from zero capacity across repeated reallocations
+        // even for known-length inputs such as slice zips and phenotype shuffles.
+        // Pre-allocate from the unfiltered lower bound instead; unknown-length
+        // iterators still report 0 and never over-allocate.
+        let iter = iter.into_iter();
+        let mut entries = Vec::with_capacity(iter.size_hint().0);
+        for entry in iter {
+            if !entry.1.is_nan() {
+                entries.push(entry);
+            }
+        }
 
         // Numeric comparison keeps both signs of zero tied and preserves their order.
         entries.sort_by(|left, right| {
