@@ -1,6 +1,6 @@
 [package]
 name = "gseaflow"
-version = "0.0.1"
+version = "0.0.2"
 edition = "2024"
 description = "A Rust library for gene set enrichment analysis (GSEA)"
 authors = ["Yun Peng <pengyun.me@outlook.com>"]

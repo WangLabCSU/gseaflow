@@ -162,9 +162,10 @@ impl<'genes, G: Eq + Hash> GeneSetIndex<'genes, G> {
             {
                 let position = byte_offset / stride;
                 // SAFETY: byte_offset < self.genes.len() * stride guarantees
-                // position < self.genes.len() == self.slots.len(). new pushes
-                // only valid indices into self.memberships, which never shrinks.
+                // position < self.genes.len() == self.slots.len().
                 let slot = unsafe { *self.slots.get_unchecked(position) };
+                // SAFETY: new records only existing membership indices in slots,
+                // and projection never removes a membership entry.
                 return unsafe { self.memberships.get_unchecked(slot).1.as_slice() };
             }
         }
