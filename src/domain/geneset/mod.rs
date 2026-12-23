@@ -1,149 +1,146 @@
 //! Labelled gene sets and gene-to-set membership indexes.
 
 use std::borrow::Borrow;
-use std::hash::Hash;
-
-use rustc_hash::FxHashSet as HashSet;
 
 mod index;
 
 pub use self::index::GeneSetIndex;
 
-/// A labelled gene set.
+mod private {
+    pub trait Sealed {}
+}
+
+/// A labelled gene set accepted by GSEA entry points.
 ///
-/// Members may own their identifiers or borrow them. Enrichment analysis uses
-/// the members to identify genes in a ranking and returns the label with the result.
-#[derive(Debug, Clone)]
-pub struct GeneSet<M> {
-    id: String,
-    members: HashSet<M>,
-}
-
-impl<M> GeneSet<M> {
-    /// Creates a gene set from its label and members.
-    ///
-    /// Takes ownership of `id` and `members`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use gseaflow::GeneSet;
-    /// use rustc_hash::FxHashSet as HashSet;
-    ///
-    /// let members = HashSet::from_iter(["TP53", "BRCA1"]);
-    /// let geneset = GeneSet::new("example".into(), members);
-    /// assert_eq!(geneset.len(), 2);
-    /// ```
-    pub fn new(id: String, members: HashSet<M>) -> Self {
-        Self { id, members }
-    }
-
-    /// Returns the number of distinct members.
-    pub fn len(&self) -> usize {
-        self.members.len()
-    }
-
-    /// Returns whether the gene set has no members.
-    pub fn is_empty(&self) -> bool {
-        self.members.is_empty()
-    }
-
+/// This trait is sealed and implemented for `(K, V)` and `&(K, V)` pairs where
+/// `K: AsRef<str>` supplies the gene set label and `V` (or `&V`) iterates over
+/// gene identifiers implementing `Borrow<G>`.
+///
+/// This allows callers to pass standard collections directly without wrapping
+/// or copying, including:
+///
+/// - `&HashMap<String, HashSet<String>>` and `HashMap<String, Vec<String>>`
+/// - `&BTreeMap<String, BTreeSet<String>>`
+/// - `Vec<(String, HashSet<String>)>` and `&Vec<(String, Vec<String>)>`
+/// - `[("pathway", ["TP53", "BRCA1"])]` and `&[("pathway", ["TP53", "BRCA1"])]`
+///
+/// Duplicate members within a gene set are deduplicated automatically.
+///
+/// # Ordering
+///
+/// Standard [`HashMap`](std::collections::HashMap) iteration order is randomized
+/// per process, which affects report order and can affect
+/// [`GenePermutation::Redrawn`](crate::GenePermutation::Redrawn) results. Pass a
+/// [`BTreeMap`](std::collections::BTreeMap), `Vec`, or slice when deterministic
+/// cross-process ordering is needed.
+///
+/// # Examples
+///
+/// ```
+/// use std::collections::{HashMap, HashSet};
+///
+/// use gseaflow::{preranked, PrerankedConfig};
+///
+/// let genes = ["TP53", "BRCA1", "EGFR"].map(String::from);
+/// let mut genesets = HashMap::new();
+/// genesets.insert(
+///     String::from("top"),
+///     HashSet::from([String::from("TP53")]),
+/// );
+/// let mut config = PrerankedConfig::new();
+/// config.set_iterations(16)?;
+/// let report = preranked(&genes, &[3.0, 2.0, 1.0], &genesets, &config)?;
+/// assert_eq!(report.profiles[0].0, "top");
+/// assert_eq!(report.profiles[0].1.hits, 1);
+/// # Ok::<(), gseaflow::Error>(())
+/// ```
+pub trait GeneSet<G>: private::Sealed {
     /// Returns the label used to identify this gene set in analysis results.
-    pub fn id(&self) -> &str {
-        &self.id
+    fn id(&self) -> &str;
+
+    #[doc(hidden)]
+    fn visit_members(self, visit: impl FnMut(&G));
+}
+
+impl<K, V> private::Sealed for (K, V) {}
+
+impl<G, K, V, M> GeneSet<G> for (K, V)
+where
+    K: AsRef<str>,
+    V: IntoIterator<Item = M>,
+    M: Borrow<G>,
+{
+    fn id(&self) -> &str {
+        self.0.as_ref()
     }
 
-    /// Returns an iterator over the members in an unspecified order.
-    pub fn members(&self) -> impl Iterator<Item = &M> {
-        self.members.iter()
-    }
-
-    /// Returns `true` if `gene` matches a member of this gene set.
-    ///
-    /// The query can be any borrowed representation supported by the member type.
-    /// Its [`Hash`] and [`Eq`] behavior must agree with the member type's.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use gseaflow::GeneSet;
-    /// use rustc_hash::FxHashSet as HashSet;
-    ///
-    /// let geneset = GeneSet::new("example".into(), HashSet::from_iter([String::from("TP53")]));
-    /// assert!(geneset.contains("TP53"));
-    /// assert!(!geneset.contains("BRCA1"));
-    /// ```
-    pub fn contains<Q>(&self, gene: &Q) -> bool
-    where
-        M: Borrow<Q> + Eq + Hash,
-        Q: Eq + Hash + ?Sized,
-    {
-        self.members.contains(gene)
+    fn visit_members(self, mut visit: impl FnMut(&G)) {
+        for member in self.1 {
+            visit(member.borrow());
+        }
     }
 }
 
-impl<M> AsRef<GeneSet<M>> for GeneSet<M> {
-    fn as_ref(&self) -> &GeneSet<M> {
-        self
-    }
-}
+impl<K, V> private::Sealed for &(K, V) {}
 
-impl<M: Eq + Hash> PartialEq for GeneSet<M> {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id && self.members == other.members
+impl<'a, G, K, V, M> GeneSet<G> for &'a (K, V)
+where
+    K: AsRef<str>,
+    &'a V: IntoIterator<Item = &'a M>,
+    M: Borrow<G> + 'a,
+{
+    fn id(&self) -> &str {
+        self.0.as_ref()
+    }
+
+    fn visit_members(self, mut visit: impl FnMut(&G)) {
+        for member in &self.1 {
+            visit(member.borrow());
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
     use super::*;
 
-    #[test]
-    fn new_keeps_the_supplied_members_without_rebuilding_the_set() {
-        let members = HashSet::from_iter([String::from("TP53")]);
-        let member = members.iter().next().unwrap() as *const String;
-
-        let set = GeneSet::new("set".into(), members);
-
-        assert_eq!(set.id(), "set");
-        assert!(std::ptr::eq(set.members().next().unwrap(), member));
+    fn collect_set<G: Clone>(set: impl GeneSet<G>) -> (String, Vec<G>) {
+        let id = set.id().to_owned();
+        let mut members = Vec::new();
+        set.visit_members(|gene| members.push(gene.clone()));
+        (id, members)
     }
 
     #[test]
-    fn new_keeps_borrowed_member_text() {
-        let name = String::from("TP53");
-        let members = HashSet::from_iter([name.as_str()]);
+    fn accepts_borrowed_and_owned_hash_maps_and_btree_maps() {
+        let map: HashMap<String, HashSet<String>> =
+            HashMap::from([(String::from("set"), HashSet::from([String::from("TP53")]))]);
+        let (id, members) = collect_set::<String>(map.iter().next().unwrap());
+        assert_eq!(id, "set");
+        assert_eq!(members, ["TP53"]);
 
-        let set = GeneSet::new("set".into(), members);
+        let btree: BTreeMap<String, BTreeSet<String>> =
+            BTreeMap::from([(String::from("set"), BTreeSet::from([String::from("TP53")]))]);
+        let (id, members) = collect_set::<String>(btree.iter().next().unwrap());
+        assert_eq!(id, "set");
+        assert_eq!(members, ["TP53"]);
 
-        let member = *set.members().next().unwrap();
-        assert_eq!(member, "TP53");
-        assert_eq!(member.as_ptr(), name.as_ptr());
+        let (id, members) = collect_set::<String>(map.into_iter().next().unwrap());
+        assert_eq!(id, "set");
+        assert_eq!(members, ["TP53"]);
     }
 
     #[test]
-    fn contains_matches_a_borrowed_query_against_an_owned_member() {
-        let geneset = GeneSet::new("set".into(), HashSet::from_iter([String::from("TP53")]));
+    fn accepts_borrowed_and_owned_tuple_slices() {
+        let sets = [(String::from("set"), vec![String::from("TP53")])];
+        let (id, members) = collect_set::<String>(&sets[0]);
+        assert_eq!(id, "set");
+        assert_eq!(members, ["TP53"]);
 
-        assert!(geneset.contains("TP53"));
-        assert!(!geneset.contains("BRCA1"));
-    }
-
-    #[test]
-    fn equality_compares_members_independently_of_insertion_order() {
-        let first = GeneSet::new("set".into(), HashSet::from_iter([1, 2]));
-        let same = GeneSet::new("set".into(), HashSet::from_iter([2, 1]));
-        let different = GeneSet::new("set".into(), HashSet::from_iter([1, 3]));
-
-        assert_eq!(first, same);
-        assert_ne!(first, different);
-    }
-
-    #[test]
-    fn equality_distinguishes_labels() {
-        let first = GeneSet::new("first".into(), HashSet::from_iter([1]));
-        let second = GeneSet::new("second".into(), HashSet::from_iter([1]));
-
-        assert_ne!(first, second);
+        let (id, members) = collect_set::<&str>(("set", ["TP53", "BRCA1"]));
+        assert_eq!(id, "set");
+        assert_eq!(members, ["TP53", "BRCA1"]);
     }
 }

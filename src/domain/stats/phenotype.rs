@@ -126,10 +126,8 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use ndarray::array;
-    use rustc_hash::FxHashSet as HashSet;
 
     use super::*;
-    use crate::domain::geneset::GeneSet;
     use crate::domain::phenotype::{AssayValues, MeanDifference, PhenotypeStudy};
     use crate::domain::stats::Stats;
 
@@ -165,7 +163,7 @@ mod tests {
         let values = array![[0.0, 4.0], [0.0, 2.0], [0.0, 1.0]];
         let study = PhenotypeStudy::new(&genes, &[false, true], values.view()).unwrap();
         let mut indexed = IndexedStudy::new(&study);
-        indexed.project(&GeneSet::new("ends".into(), HashSet::from_iter(["A", "C"])));
+        indexed.project(["A", "C"]);
 
         // The seed retains the labels, so the same measure must give NES = +/-1.
         for (sign, expected_es) in [(1.0, 16.0 / 17.0), (-1.0, -16.0 / 17.0)] {
@@ -191,7 +189,7 @@ mod tests {
         let values = array![[0.0, 4.0], [0.0, 2.0], [0.0, 1.0]];
         let study = PhenotypeStudy::new(&genes, &[false, true], values.view()).unwrap();
         let mut indexed = IndexedStudy::new(&study);
-        indexed.project(&GeneSet::new("ends".into(), HashSet::from_iter(["A", "C"])));
+        indexed.project(["A", "C"]);
         let measure = CountedMeasure(&calls);
         let source = PhenotypePermuting::new(&indexed, &measure, Exponent::new(2.0).unwrap());
 
@@ -217,7 +215,7 @@ mod tests {
         let values = array![[0.0, 4.0], [0.0, 2.0], [0.0, 1.0]];
         let study = PhenotypeStudy::new(&genes, &[false, true], values.view()).unwrap();
         let mut indexed = IndexedStudy::new(&study);
-        indexed.project(&GeneSet::new("ends".into(), HashSet::from_iter(["A", "C"])));
+        indexed.project(["A", "C"]);
         let source =
             PhenotypePermuting::new(&indexed, &MeanDifference, Exponent::new(2.0).unwrap());
 

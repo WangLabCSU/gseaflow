@@ -71,18 +71,16 @@ impl<G: Sync> GenePermuting<G> {
 mod tests {
     use super::*;
     use crate::domain::enrichment::Exponent;
-    use crate::domain::geneset::GeneSet;
     use crate::domain::stats::Stats;
     use crate::tests::{enrichment, scores};
 
     #[test]
     fn position_rounds_keep_unavailable_scores() {
-        let sets = [vec![0], vec![], vec![0, 1]].map(|genes| {
-            GeneSet::new(
-                String::new(),
-                (genes.into_iter().map(|index| index.to_string())).collect(),
-            )
-        });
+        let sets = [
+            vec![String::from("0")],
+            vec![],
+            vec![String::from("0"), String::from("1")],
+        ];
         for permutation in [
             GenePermutation::Redrawn,
             GenePermutation::Shuffle,
@@ -110,12 +108,11 @@ mod tests {
 
     #[test]
     fn per_set_run_pairs_observed_profiles_with_nominal_statistics() {
-        let sets = [vec![0], vec![0, 2], vec![3]].map(|genes| {
-            GeneSet::new(
-                String::new(),
-                (genes.into_iter().map(|index| index.to_string())).collect(),
-            )
-        });
+        let sets = [
+            vec![String::from("0")],
+            vec![String::from("0"), String::from("2")],
+            vec![String::from("3")],
+        ];
         let source = GenePermuting::new(enrichment(
             scores(&[1.0; 4]),
             &sets,
@@ -155,12 +152,11 @@ mod tests {
 
     #[test]
     fn run_selects_the_hit_permutation_for_each_call() {
-        let sets = [vec![0], vec![0, 2], vec![3]].map(|genes| {
-            GeneSet::new(
-                String::new(),
-                (genes.into_iter().map(|index| index.to_string())).collect(),
-            )
-        });
+        let sets = [
+            vec![String::from("0")],
+            vec![String::from("0"), String::from("2")],
+            vec![String::from("3")],
+        ];
         let source = GenePermuting::new(enrichment(
             scores(&[1.0; 4]),
             &sets,
@@ -192,12 +188,11 @@ mod tests {
 
     #[test]
     fn across_sets_run_adds_fdr_and_fwer_to_the_same_profiles() {
-        let sets = [vec![0], vec![0, 2], vec![3]].map(|genes| {
-            GeneSet::new(
-                String::new(),
-                (genes.into_iter().map(|index| index.to_string())).collect(),
-            )
-        });
+        let sets = [
+            vec![String::from("0")],
+            vec![String::from("0"), String::from("2")],
+            vec![String::from("3")],
+        ];
         let source = GenePermuting::new(enrichment(
             scores(&[1.0; 4]),
             &sets,
@@ -238,12 +233,11 @@ mod tests {
 
     #[test]
     fn run_across_uses_the_requested_hit_permutation() {
-        let sets = [vec![0], vec![0, 2], vec![3]].map(|genes| {
-            GeneSet::new(
-                String::new(),
-                (genes.into_iter().map(|index| index.to_string())).collect(),
-            )
-        });
+        let sets = [
+            vec![String::from("0")],
+            vec![String::from("0"), String::from("2")],
+            vec![String::from("3")],
+        ];
         let source = GenePermuting::new(enrichment(
             scores(&[1.0; 4]),
             &sets,

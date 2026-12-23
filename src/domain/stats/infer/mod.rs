@@ -203,24 +203,14 @@ mod tests {
 
     use super::*;
     use crate::domain::enrichment::Exponent;
-    use crate::domain::geneset::GeneSet;
     use crate::tests::{enrichment, scores};
 
     #[test]
     fn parallel_profiles_follow_projection_order() {
         let sets = [
-            GeneSet::new(
-                "bottom".into(),
-                (["2"].map(String::from)).into_iter().collect(),
-            ),
-            GeneSet::new(
-                "top".into(),
-                (["0"].map(String::from)).into_iter().collect(),
-            ),
-            GeneSet::new(
-                "ends".into(),
-                (["0", "2"].map(String::from)).into_iter().collect(),
-            ),
+            vec![String::from("2")],
+            vec![String::from("0")],
+            vec![String::from("0"), String::from("2")],
         ];
         let enrichment = enrichment(scores(&[3.0, 2.0, 1.0]), &sets, Exponent::new(1.0).unwrap());
         let pool = ThreadPoolBuilder::new().num_threads(4).build().unwrap();
@@ -238,12 +228,7 @@ mod tests {
 
     #[test]
     fn per_set_includes_every_round_including_the_last_partial_chunk() {
-        let sets = [vec![0], vec![3], vec![]].map(|genes| {
-            GeneSet::new(
-                String::new(),
-                (genes.into_iter().map(|index| index.to_string())).collect(),
-            )
-        });
+        let sets = [vec![String::from("0")], vec![String::from("3")], vec![]];
         let enrichment = enrichment(scores(&[1.0; 4]), &sets, Exponent::new(1.0).unwrap());
         let visits: Vec<_> = (0..2001).map(|_| AtomicUsize::new(0)).collect();
         let profiles = PerSet.infer(&enrichment, NonZeroUsize::new(2001).unwrap(), 17, |rng| {
@@ -277,12 +262,7 @@ mod tests {
 
     #[test]
     fn across_set_scores_each_round_once_including_the_last() {
-        let sets = [vec![0], vec![3]].map(|genes| {
-            GeneSet::new(
-                String::new(),
-                (genes.into_iter().map(|index| index.to_string())).collect(),
-            )
-        });
+        let sets = [vec![String::from("0")], vec![String::from("3")]];
         let enrichment = enrichment(scores(&[1.0; 4]), &sets, Exponent::new(1.0).unwrap());
         let visits: Vec<_> = (0..2001).map(|_| AtomicUsize::new(0)).collect();
         let profiles = AcrossSet.infer(&enrichment, NonZeroUsize::new(2001).unwrap(), 17, |rng| {
@@ -313,7 +293,7 @@ mod tests {
     fn per_set_without_projected_sets_does_not_draw() {
         let enrichment = enrichment(
             scores(&[1.0; 4]),
-            &[] as &[GeneSet<String>],
+            &[] as &[Vec<String>],
             Exponent::new(1.0).unwrap(),
         );
         let profiles = PerSet.infer(
@@ -330,7 +310,7 @@ mod tests {
     fn across_set_without_projected_sets_does_not_draw() {
         let enrichment = enrichment(
             scores(&[1.0; 4]),
-            &[] as &[GeneSet<String>],
+            &[] as &[Vec<String>],
             Exponent::new(1.0).unwrap(),
         );
         let profiles = AcrossSet.infer(

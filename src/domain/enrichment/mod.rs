@@ -1,7 +1,8 @@
 //! Ranked enrichment scores, profiles, and hit-position sampling.
 
 use std::borrow::Borrow;
-use std::hash::Hash;
+use std::collections::HashSet;
+use std::hash::{BuildHasher, Hash};
 
 use rand::Rng;
 use rayon::prelude::*;
@@ -20,7 +21,7 @@ pub use self::walk::EnrichmentWalk;
 pub use self::walks::Walks;
 pub use self::walks_par::WalksPar;
 
-use crate::domain::geneset::{GeneSet, GeneSetIndex};
+use crate::domain::geneset::GeneSetIndex;
 use crate::domain::ranking::GeneRanking;
 
 /// A weighted ranking with matched gene sets for enrichment scoring.
@@ -53,7 +54,7 @@ impl<G> Enrichment<G> {
         }
     }
 
-    /// Matches `geneset` against the ranking for subsequent scoring and sampling.
+    /// Matches `members` against the ranking for subsequent scoring and sampling.
     ///
     /// Each call adds one item to [`Self::walks`], [`Self::redrawn`],
     /// [`Self::prefix`], and [`Self::shuffle`], in call order, including gene sets with
@@ -62,46 +63,48 @@ impl<G> Enrichment<G> {
     /// the ranking count as separate hit positions.
     /// Genes and members are matched through their common borrowed type `Q`.
     /// Specify `Q` when more than one borrowed type is possible, such as
-    /// `project::<str, _>(geneset)` for `String` genes and `Box<str>` members.
-    pub fn project<Q, M>(&mut self, geneset: &GeneSet<M>)
+    /// `project::<str, _, _>(members)` for `String` genes and `Box<str>` members.
+    pub fn project<Q, M, S>(&mut self, members: &HashSet<M, S>)
     where
         G: Borrow<Q>,
         M: Borrow<Q> + Eq + Hash,
         Q: Eq + Hash + ?Sized,
+        S: BuildHasher,
     {
         // G: Borrow<Q> lets project turn each &G into the &Q query accepted
-        // by GeneSet::contains. With Q = T, std supplies both cases:
+        // by HashSet::contains. With Q = T, std supplies both cases:
         //
         // G = T, M: Borrow<T>:
         //   gene: &T -> &T via impl<T: ?Sized> Borrow<T> for T.
         //   https://doc.rust-lang.org/std/borrow/trait.Borrow.html#impl-Borrow%3CT%3E-for-T
-        //   An Enrichment<String> uses project::<String, String>(&set).
+        //   An Enrichment<String> uses project::<String, _, _>(&set).
         //
         // G = &T, M: Borrow<T>:
         //   gene: &&T -> &T via impl<T: ?Sized> Borrow<T> for &T.
         //   https://doc.rust-lang.org/std/borrow/trait.Borrow.html#impl-Borrow%3CT%3E-for-%26T
-        //   An Enrichment<&String> uses project::<String, String>(&set).
+        //   An Enrichment<&String> uses project::<String, _, _>(&set).
         //
-        // Both examples use a GeneSet<String>. The borrow happens here;
+        // Both examples use a HashSet<String>. The borrow happens here;
         // contains receives &T and only needs M: Borrow<T> for its members.
         let hits = self
             .genes
             .iter()
             .enumerate()
-            .filter_map(|(position, gene)| geneset.contains(gene.borrow()).then_some(position))
+            .filter_map(|(position, gene)| members.contains(gene.borrow()).then_some(position))
             .collect();
         // These positions enumerate the same ranking as weights. They are sorted,
         // unique and in bounds.
         self.walks.push(EnrichmentWalk::new(&self.weights, hits));
     }
 
-    /// Matches `geneset` using the current Rayon pool and appends one walk.
+    /// Matches `members` using the current Rayon pool and appends one walk.
     /// Matching and insertion follow [`Self::project`].
-    pub fn project_par<Q, M>(&mut self, geneset: &GeneSet<M>)
+    pub fn project_par<Q, M, S>(&mut self, members: &HashSet<M, S>)
     where
         G: Borrow<Q> + Sync,
         M: Borrow<Q> + Eq + Hash + Sync,
         Q: Eq + Hash + ?Sized,
+        S: BuildHasher + Sync,
     {
         // Uses the same borrowing and matching rules as project; see its
         // comments for the G = T and G = &T cases and std implementation links.
@@ -111,7 +114,7 @@ impl<G> Enrichment<G> {
             .par_iter()
             .with_min_len(1 << 10)
             .enumerate()
-            .filter_map(|(position, gene)| geneset.contains(gene.borrow()).then_some(position))
+            .filter_map(|(position, gene)| members.contains(gene.borrow()).then_some(position))
             .collect();
         // The collected positions refer to this ranking's own weights.
         self.walks.push(EnrichmentWalk::new(&self.weights, hits));
@@ -202,7 +205,6 @@ impl<'genes, G: Eq + Hash> Enrichment<&'genes G> {
 #[cfg(test)]
 mod tests {
     use rayon::ThreadPoolBuilder;
-    use rustc_hash::FxHashSet as HashSet;
 
     use super::*;
     use crate::tests::scores;
@@ -213,7 +215,7 @@ mod tests {
             .into_iter()
             .collect();
         let mut enrichment = Enrichment::new(ranking, &Exponent::new(1.0).unwrap());
-        let set = GeneSet::new("set".into(), HashSet::from_iter([Box::new(101_u64)]));
+        let set = HashSet::from([Box::new(101_u64)]);
 
         enrichment.project(&set);
 
@@ -227,8 +229,8 @@ mod tests {
         let mut enrichment = Enrichment::new(ranking, &Exponent::new(1.0).unwrap());
 
         {
-            let set = GeneSet::new("set".into(), HashSet::from_iter([String::from("A")]));
-            enrichment.project::<String, _>(&set);
+            let set = HashSet::from([String::from("A")]);
+            enrichment.project::<String, _, _>(&set);
         }
 
         assert_eq!(enrichment.walks[0].hits(), [0, 2]);
@@ -240,7 +242,7 @@ mod tests {
             .into_iter()
             .collect();
         let mut enrichment = Enrichment::new(ranking, &Exponent::new(1.0).unwrap());
-        let set = GeneSet::new("set".into(), HashSet::from_iter([Box::new(101_u64)]));
+        let set = HashSet::from([Box::new(101_u64)]);
         let pool = ThreadPoolBuilder::new().num_threads(2).build().unwrap();
 
         pool.install(|| enrichment.project_par(&set));
@@ -251,30 +253,21 @@ mod tests {
     #[test]
     fn project_par_appends_each_set_in_call_order_with_one_or_four_workers() {
         let sets = [
-            GeneSet::new(
-                "ends".into(),
-                (["0", "2"].map(String::from)).into_iter().collect(),
-            ),
-            GeneSet::new("empty".into(), ([] as [String; 0]).into_iter().collect()),
-            GeneSet::new(
-                "again".into(),
-                (["0", "2"].map(String::from)).into_iter().collect(),
-            ),
+            HashSet::from(["0", "2"].map(String::from)),
+            HashSet::new(),
+            HashSet::from(["0", "2"].map(String::from)),
         ];
         for workers in [1, 4] {
             let mut enrichment = Enrichment::new(scores(&[1.0; 4]), &Exponent::new(1.0).unwrap());
-            enrichment.project::<String, _>(&GeneSet::new(
-                "existing".into(),
-                (["3"].map(String::from)).into_iter().collect(),
-            ));
+            enrichment.project::<String, _, _>(&HashSet::from([String::from("3")]));
             let pool = ThreadPoolBuilder::new()
                 .num_threads(workers)
                 .build()
                 .unwrap();
 
             pool.install(|| {
-                for geneset in &sets {
-                    enrichment.project_par::<String, _>(geneset);
+                for members in &sets {
+                    enrichment.project_par::<String, _, _>(members);
                 }
             });
 
@@ -293,15 +286,10 @@ mod tests {
     fn project_par_preserves_ranking_positions_across_chunks() {
         let mut enrichment =
             Enrichment::new(scores(&vec![1.0; 4097]), &Exponent::new(1.0).unwrap());
-        let geneset = GeneSet::new(
-            "spread".into(),
-            (["4096", "3", "2048", "1024"].map(String::from))
-                .into_iter()
-                .collect(),
-        );
+        let members = HashSet::from(["4096", "3", "2048", "1024"].map(String::from));
         let pool = ThreadPoolBuilder::new().num_threads(4).build().unwrap();
 
-        pool.install(|| enrichment.project_par::<String, _>(&geneset));
+        pool.install(|| enrichment.project_par::<String, _, _>(&members));
 
         assert_eq!(enrichment.walks.len(), 1);
         assert_eq!(enrichment.walks[0].hits(), [3, 1024, 2048, 4096]);
@@ -311,8 +299,7 @@ mod tests {
     fn into_parts_transfers_all_buffers_in_their_original_order() {
         let mut enrichment = Enrichment::new(scores(&[2.0, 1.0]), &Exponent::new(1.0).unwrap());
         for genes in [vec![String::from("1")], vec![], vec![String::from("0")]] {
-            enrichment
-                .project::<String, _>(&GeneSet::new(String::new(), (genes).into_iter().collect()));
+            enrichment.project::<String, _, _>(&genes.into_iter().collect::<HashSet<_>>());
         }
         let buffers = (
             enrichment.genes.as_ptr(),
@@ -373,16 +360,10 @@ mod tests {
 
     #[test]
     fn empty_ranking_retains_each_projected_set() {
-        let sets = [
-            GeneSet::new("empty".into(), (std::iter::empty::<String>()).collect()),
-            GeneSet::new(
-                "missing".into(),
-                ([String::from("0")]).into_iter().collect(),
-            ),
-        ];
+        let sets = [HashSet::new(), HashSet::from([String::from("0")])];
         let mut data = Enrichment::new(scores(&[]), &Exponent::new(1.0).unwrap());
         for set in &sets {
-            data.project::<String, _>(set);
+            data.project::<String, _, _>(set);
         }
         assert_eq!(data.genes.len(), 0);
         assert!(data.weights.is_empty());
@@ -393,24 +374,16 @@ mod tests {
     #[test]
     fn project_preserves_previous_matches_when_appending_empty_or_full_sets() {
         let mut data = Enrichment::new(scores(&[4.0, 3.0, 2.0, 1.0]), &Exponent::new(1.0).unwrap());
-        data.project::<String, _>(&GeneSet::new(
-            "".into(),
-            ([String::from("0")]).into_iter().collect(),
-        ));
-        data.project::<String, _>(&GeneSet::new(
-            "".into(),
-            ([String::from("1"), String::from("3")])
-                .into_iter()
-                .collect(),
-        ));
+        data.project::<String, _, _>(&HashSet::from([String::from("0")]));
+        data.project::<String, _, _>(&HashSet::from(["1", "3"].map(String::from)));
         let before: Vec<_> = data.walks().map(|walk| walk.hits().to_vec()).collect();
 
         for set in [
-            GeneSet::new("".into(), (std::iter::empty::<String>()).collect()),
-            GeneSet::new("".into(), ([String::from("99")]).into_iter().collect()),
-            GeneSet::new("".into(), ((0..4).map(|index| index.to_string())).collect()),
+            HashSet::new(),
+            HashSet::from([String::from("99")]),
+            (0..4).map(|index| index.to_string()).collect(),
         ] {
-            data.project::<String, _>(&set);
+            data.project::<String, _, _>(&set);
             let after: Vec<_> = data
                 .walks()
                 .take(before.len())
@@ -427,9 +400,9 @@ mod tests {
     #[test]
     fn projecting_the_same_set_twice_keeps_both_entries() {
         let mut data = Enrichment::new(scores(&[3.0, 2.0, 1.0]), &Exponent::new(1.0).unwrap());
-        let set = GeneSet::new("".into(), ([String::from("1")]).into_iter().collect());
-        data.project::<String, _>(&set);
-        data.project::<String, _>(&set);
+        let set = HashSet::from([String::from("1")]);
+        data.project::<String, _, _>(&set);
+        data.project::<String, _, _>(&set);
         assert_eq!(data.walks().len(), 2);
         for walk in data.walks() {
             assert_eq!(walk.hits(), [1]);
@@ -443,23 +416,10 @@ mod tests {
         let mut index = GeneSetIndex::new(&genes);
         {
             let sets = [
-                GeneSet::new(
-                    "same".into(),
-                    ([String::from("2"), String::from("2")])
-                        .into_iter()
-                        .collect(),
-                ),
-                GeneSet::new(
-                    "same".into(),
-                    ([String::from("2"), String::from("1")])
-                        .into_iter()
-                        .collect(),
-                ),
-                GeneSet::new(
-                    "absent".into(),
-                    ([String::from("99")]).into_iter().collect(),
-                ),
-                GeneSet::new("empty".into(), (std::iter::empty::<String>()).collect()),
+                vec![String::from("2"), String::from("2")],
+                vec![String::from("2"), String::from("1")],
+                vec![String::from("99")],
+                vec![],
             ];
             for set in &sets {
                 index.project(set);
@@ -479,10 +439,7 @@ mod tests {
     fn from_index_matches_positions_in_each_current_ranking() {
         let genes = ["0", "1", "2"].map(String::from);
         let mut index = GeneSetIndex::new(&genes);
-        index.project(&GeneSet::new(
-            "set".into(),
-            ([String::from("0")]).into_iter().collect(),
-        ));
+        index.project([String::from("0")]);
         let first = Enrichment::from_index(
             &index,
             GeneRanking::new(&genes, &[f64::NAN, 2.0, 1.0]).unwrap(),
@@ -503,12 +460,7 @@ mod tests {
         let genes = ["0", "1", "2", "3", "4", "5"].map(String::from);
         let metrics = [-0.0, 0.0, 2.0, 2.0, f64::INFINITY, f64::NEG_INFINITY];
         let mut index = GeneSetIndex::new(&genes);
-        index.project(&GeneSet::new(
-            "set".into(),
-            ([String::from("0"), String::from("2")])
-                .into_iter()
-                .collect(),
-        ));
+        index.project(["0", "2"].map(String::from));
         let ranking = GeneRanking::new(&genes, &metrics).unwrap();
         let data = Enrichment::from_index(&index, ranking, &Exponent::new(1.0).unwrap());
         assert_eq!(
@@ -520,13 +472,7 @@ mod tests {
 
     #[test]
     fn empty_source_genes_keep_every_indexed_set() {
-        let sets = [
-            GeneSet::new("empty".into(), (std::iter::empty::<String>()).collect()),
-            GeneSet::new(
-                "missing".into(),
-                ([String::from("0")]).into_iter().collect(),
-            ),
-        ];
+        let sets = [vec![], vec![String::from("0")]];
         let genes: [String; 0] = [];
         let mut index = GeneSetIndex::new(&genes);
         for set in &sets {
@@ -543,15 +489,9 @@ mod tests {
         let genes = ["0", "1", "2"].map(String::from);
         let metrics = [3.0, 2.0, 1.0];
         let mut first = GeneSetIndex::new(&genes);
-        first.project(&GeneSet::new(
-            "set".into(),
-            ([String::from("0")]).into_iter().collect(),
-        ));
+        first.project([String::from("0")]);
         let mut second = GeneSetIndex::new(&genes);
-        second.project(&GeneSet::new(
-            "set".into(),
-            ([String::from("2")]).into_iter().collect(),
-        ));
+        second.project([String::from("2")]);
         let first = Enrichment::from_index(
             &first,
             GeneRanking::new(&genes, &metrics).unwrap(),

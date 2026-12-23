@@ -48,15 +48,22 @@ impl<'study, 'genes, 'values, 'array, G: Eq + Hash, T>
         }
     }
 
-    /// Records a gene set for observed and subsequent permuted rankings.
+    /// Records a gene set's members for observed and subsequent permuted rankings.
+    ///
+    /// Duplicate members within `members` are deduplicated automatically.
     /// Members are matched through `Borrow<G>`, where `G` is the study's gene type.
-    /// Matching includes genes with undefined observed metrics. The gene set is not
-    /// retained or borrowed after this call; results follow projection order.
-    pub fn project<M>(&mut self, geneset: &GeneSet<M>)
+    /// Matching includes genes with undefined observed metrics. The input sequence
+    /// is not retained or borrowed after this call; results follow projection order.
+    pub fn project<M>(&mut self, members: impl IntoIterator<Item = M>)
     where
         M: Borrow<G>,
     {
-        self.index.project(geneset);
+        self.index.project(members);
+    }
+
+    /// Records a labelled [`GeneSet`] and returns its owned label.
+    pub fn project_set(&mut self, geneset: impl GeneSet<G>) -> String {
+        self.index.project_set(geneset)
     }
 
     /// Returns the number of projected gene sets.
@@ -172,7 +179,6 @@ impl<G, T> Clone for IndexedRanking<'_, '_, '_, '_, '_, G, T> {
 mod tests {
     use ndarray::array;
     use rand_chacha::{ChaCha8Rng, rand_core::SeedableRng};
-    use rustc_hash::FxHashSet as HashSet;
 
     use super::*;
     use crate::domain::phenotype::AssayValues;
@@ -183,16 +189,10 @@ mod tests {
         let genes = ["0", "1", "2"].map(String::from);
         let (study, _) = study_for_metrics(&genes, &[3.0, 2.0, 1.0]);
         let mut original = IndexedStudy::new(&study);
-        original.project(&GeneSet::new(
-            "first".into(),
-            ([String::from("0")]).into_iter().collect(),
-        ));
+        original.project([String::from("0")]);
 
         let mut cloned = original.clone();
-        cloned.project(&GeneSet::new(
-            "second".into(),
-            ([String::from("2")]).into_iter().collect(),
-        ));
+        cloned.project([String::from("2")]);
 
         assert!(std::ptr::eq(cloned.study, &study));
         assert_eq!(original.index.set_sizes(), [1]);
@@ -208,10 +208,7 @@ mod tests {
         let study = PhenotypeStudy::new(&genes, &[true], values.view()).unwrap();
         let mut indexed = IndexedStudy::new(&study);
 
-        indexed.project(&GeneSet::new(
-            "set".into(),
-            ([String::from("2")]).into_iter().collect(),
-        ));
+        assert_eq!(indexed.project_set(("set", [String::from("2")])), "set");
 
         assert_eq!(indexed.set_count(), 1);
         assert_eq!(indexed.index.set_sizes(), [2]);
@@ -228,8 +225,7 @@ mod tests {
 
         {
             let member = String::from("A");
-            let set = GeneSet::new("set".into(), HashSet::from_iter([&member]));
-            indexed.project(&set);
+            indexed.project([&member]);
         }
 
         assert_eq!(indexed.set_count(), 1);
@@ -243,10 +239,7 @@ mod tests {
         let genes = ["5", "2", "7"].map(String::from);
         let (study, measure) = study_for_metrics(&genes, &[1.0, 3.0, 2.0]);
         let mut indexed = IndexedStudy::new(&study);
-        indexed.project(&GeneSet::new(
-            "set".into(),
-            ([String::from("5")]).into_iter().collect(),
-        ));
+        indexed.project([String::from("5")]);
 
         let bound = indexed.ranking(&measure);
         assert_eq!(bound.genes(), ["2", "7", "5"].map(String::from).each_ref());
@@ -261,14 +254,8 @@ mod tests {
         let (study, measure) = study_for_metrics(&genes, &[3.0, 2.0, 1.0]);
         let mut first = IndexedStudy::new(&study);
         let mut second = IndexedStudy::new(&study);
-        first.project(&GeneSet::new(
-            "first".into(),
-            ([String::from("0")]).into_iter().collect(),
-        ));
-        second.project(&GeneSet::new(
-            "second".into(),
-            ([String::from("2")]).into_iter().collect(),
-        ));
+        first.project([String::from("0")]);
+        second.project([String::from("2")]);
 
         let first_ranking = first.ranking(&measure);
         let second_ranking = second.ranking(&measure);
@@ -314,10 +301,7 @@ mod tests {
         let values = array![[5.0, 7.0]];
         let study = PhenotypeStudy::new(&genes, &[false, true], values.view()).unwrap();
         let mut indexed = IndexedStudy::new(&study);
-        indexed.project(&GeneSet::new(
-            "set".into(),
-            (genes.clone()).into_iter().collect(),
-        ));
+        indexed.project(genes.each_ref());
         assert!(indexed.ranking(&FirstLabel).metrics().is_empty());
 
         let mut rng = ChaCha8Rng::seed_from_u64(17);

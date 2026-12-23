@@ -1,6 +1,5 @@
 //! Application layer: use-case orchestration, request configurations, and report DTOs.
 
-use std::borrow::Borrow;
 use std::hash::Hash;
 use std::num::NonZeroUsize;
 
@@ -15,7 +14,7 @@ pub use self::report::{Diagnostic, GseaReport};
 use self::config::PhenotypeConfig;
 use crate::Error;
 use crate::domain::enrichment::{Enrichment, Exponent};
-use crate::domain::geneset::GeneSet;
+use crate::domain::geneset::{GeneSet, GeneSetIndex};
 use crate::domain::phenotype::{
     Cosine, Euclidean, IndexedStudy, Log2Ratio, Manhattan, MeanDifference, Measure, MetricBinary,
     MetricContinuous, Pearson, PhenotypeStudy, Ratio, SignalToNoise, Spearman, TTest, WelchT,
@@ -25,7 +24,7 @@ use crate::domain::stats::{
     GenePermutation, GenePermuting, GseaProfile, Permutation, PhenotypePermuting,
 };
 
-pub(super) fn preranked_impl<G, M, S>(
+pub(super) fn preranked_impl<G, S>(
     genes: &[G],
     metrics: &[f64],
     genesets: impl IntoIterator<Item = S> + Send,
@@ -33,56 +32,57 @@ pub(super) fn preranked_impl<G, M, S>(
 ) -> Result<GseaReport, Error>
 where
     G: Eq + Hash + Sync,
-    M: Borrow<G> + Eq + Hash + Sync,
-    S: AsRef<GeneSet<M>>,
+    S: GeneSet<G>,
 {
     rayon_install(config.threads(), || {
         let ranking = GeneRanking::new(genes, metrics)?;
-        Ok(preranked(
-            ranking,
-            genesets,
-            config.exponent(),
-            config.permutation(),
-            config.iterations(),
-            config.seed(),
-            config.correction(),
-        ))
+        let options = GeneRun {
+            exponent: config.exponent(),
+            permutation: config.permutation(),
+            iterations: config.iterations(),
+            seed: config.seed(),
+            correction: config.correction(),
+        };
+        Ok(preranked(genes, ranking, genesets, options))
     })?
 }
 
-fn preranked<G, M, S>(
-    ranking: GeneRanking<&G>,
-    genesets: impl IntoIterator<Item = S>,
-    exponent: &Exponent,
-    permutation: &GenePermutation,
+struct GeneRun<'a> {
+    exponent: &'a Exponent,
+    permutation: &'a GenePermutation,
     iterations: NonZeroUsize,
     seed: u64,
     correction: bool,
+}
+
+fn preranked<G, S>(
+    genes: &[G],
+    ranking: GeneRanking<&G>,
+    genesets: impl IntoIterator<Item = S>,
+    run: GeneRun<'_>,
 ) -> GseaReport
 where
     G: Eq + Hash + Sync,
-    M: Borrow<G> + Eq + Hash + Sync,
-    S: AsRef<GeneSet<M>>,
+    S: GeneSet<G>,
 {
     let diagnostic = Diagnostic::new(ranking.tied_pairs());
-    let mut enrichment = Enrichment::new(ranking, exponent);
+    let mut index = GeneSetIndex::new(genes);
     let sets = genesets.into_iter();
     let mut geneset_ids = Vec::with_capacity(sets.size_hint().0);
     for geneset in sets {
-        let geneset = geneset.as_ref();
-        enrichment.project_par(geneset);
-        geneset_ids.push(geneset.id().to_owned());
+        geneset_ids.push(index.project_set(geneset));
     }
+    let enrichment = Enrichment::from_index(&index, ranking, run.exponent);
     let source = GenePermuting::new(enrichment);
-    let profiles = if correction {
-        source.run_across(permutation, iterations, seed)
+    let profiles = if run.correction {
+        source.run_across(run.permutation, run.iterations, run.seed)
     } else {
-        source.run(permutation, iterations, seed)
+        source.run(run.permutation, run.iterations, run.seed)
     };
     finish(geneset_ids, diagnostic, profiles)
 }
 
-pub(super) fn phenotype_binary_impl<G, M, S>(
+pub(super) fn phenotype_binary_impl<G, S>(
     genes: &[G],
     labels: &[bool],
     array: ArrayView2<'_, f64>,
@@ -91,8 +91,7 @@ pub(super) fn phenotype_binary_impl<G, M, S>(
 ) -> Result<GseaReport, Error>
 where
     G: Eq + Hash + Sync,
-    M: Borrow<G> + Eq + Hash + Sync,
-    S: AsRef<GeneSet<M>>,
+    S: GeneSet<G>,
 {
     rayon_install(config.threads(), || {
         let study = PhenotypeStudy::new(genes, labels, array)?;
@@ -111,7 +110,7 @@ where
     })?
 }
 
-pub(super) fn phenotype_continuous_impl<G, M, S>(
+pub(super) fn phenotype_continuous_impl<G, S>(
     genes: &[G],
     values: &[f64],
     array: ArrayView2<'_, f64>,
@@ -120,8 +119,7 @@ pub(super) fn phenotype_continuous_impl<G, M, S>(
 ) -> Result<GseaReport, Error>
 where
     G: Eq + Hash + Sync,
-    M: Borrow<G> + Eq + Hash + Sync,
-    S: AsRef<GeneSet<M>>,
+    S: GeneSet<G>,
 {
     rayon_install(config.threads(), || {
         let study = PhenotypeStudy::new(genes, values, array)?;
@@ -141,7 +139,7 @@ where
     })?
 }
 
-fn phenotype_with_measure<G, M, T, A, C, S>(
+fn phenotype_with_measure<G, T, A, C, S>(
     study: &PhenotypeStudy<'_, '_, '_, G, T>,
     genesets: impl IntoIterator<Item = S>,
     config: &PhenotypeConfig<C>,
@@ -151,19 +149,14 @@ where
     T: Clone + Sync,
     A: Measure<T> + Sync,
     G: Eq + Hash + Sync,
-    M: Borrow<G> + Eq + Hash + Sync,
-    S: AsRef<GeneSet<M>>,
+    S: GeneSet<G>,
 {
     match config.permutation() {
         Permutation::Phenotype(permutation) => {
             let mut indexed = IndexedStudy::new(study);
             let geneset_ids = genesets
                 .into_iter()
-                .map(|geneset| {
-                    let geneset = geneset.as_ref();
-                    indexed.project(geneset);
-                    geneset.id().to_owned()
-                })
+                .map(|geneset| indexed.project_set(geneset))
                 .collect();
             let source = PhenotypePermuting::new(&indexed, measure, config.exponent().clone());
             let diagnostic = Diagnostic::new(source.ranking().tied_pairs());
@@ -176,15 +169,14 @@ where
         }
         Permutation::Gene(permutation) => {
             let ranking = study.ranking(measure);
-            preranked(
-                ranking,
-                genesets,
-                config.exponent(),
+            let options = GeneRun {
+                exponent: config.exponent(),
                 permutation,
-                config.iterations(),
-                config.seed(),
-                config.correction(),
-            )
+                iterations: config.iterations(),
+                seed: config.seed(),
+                correction: config.correction(),
+            };
+            preranked(study.genes(), ranking, genesets, options)
         }
     }
 }
@@ -214,7 +206,6 @@ mod tests {
 
     use ndarray::array;
     use rayon::ThreadPoolBuilder;
-    use rustc_hash::FxHashSet as HashSet;
 
     use super::*;
     use crate::GenePermutation;
@@ -223,7 +214,7 @@ mod tests {
     #[test]
     fn preranked_impl_consumes_sets_inside_the_configured_pool() {
         let genes = ["0", "1"].map(String::from);
-        let sets = [GeneSet::new("top".into(), HashSet::from_iter([&genes[0]]))];
+        let sets = [("top", [&genes[0]])];
         let calls = AtomicUsize::new(0);
         let input = sets.iter().inspect(|_| {
             assert_eq!(rayon::current_num_threads(), 3);
@@ -253,16 +244,13 @@ mod tests {
     fn fixed_analysis_keeps_projection_order_and_ranking_diagnostics_together() {
         let genes = ["0", "1", "2"].map(String::from);
         let metrics = [2.0, 2.0, 1.0];
-        let sets = [
-            GeneSet::new("last".into(), HashSet::from_iter([&genes[2]])),
-            GeneSet::new("first".into(), HashSet::from_iter([&genes[0]])),
-        ];
+        let sets = [("last", [&genes[2]]), ("first", [&genes[0]])];
         let mut config = PrerankedConfig::new();
         config.set_permutation(GenePermutation::Redrawn);
         config.set_iterations(4).unwrap();
         config.set_seed(73);
         config.set_threads(1);
-        let result = preranked_impl(&genes, &metrics, &sets, &config).unwrap();
+        let result = preranked_impl(&genes, &metrics, sets, &config).unwrap();
         assert_eq!(result.diagnostic.tied_pairs, 1);
         assert_eq!(result.profiles.len(), 2);
         assert_eq!(result.profiles[0].0, "last");
@@ -279,12 +267,12 @@ mod tests {
         let genes = ["0", "1", "2"].map(String::from);
         let values = array![[0.0, 2.0], [0.0, 2.0], [0.0, -1.0]];
         let study = PhenotypeStudy::new(&genes, &[false, true], values.view()).unwrap();
-        let sets = [GeneSet::new("up".into(), HashSet::from_iter([&genes[0]]))];
+        let sets = [("up", [&genes[0]])];
         let mut config = PhenotypeBinaryConfig::new();
         config.set_iterations(4).unwrap();
         config.set_seed(73);
         config.set_threads(4);
-        let result = phenotype_with_measure(&study, &sets, &config, &CountedMeasure(&calls));
+        let result = phenotype_with_measure(&study, sets, &config, &CountedMeasure(&calls));
         assert_eq!(calls.load(Ordering::Relaxed), 15);
         assert_eq!(result.diagnostic.tied_pairs, 1);
         assert_eq!(result.profiles[0].1.enrichment.es, 1.0);
