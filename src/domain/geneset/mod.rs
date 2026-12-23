@@ -10,21 +10,27 @@ mod private {
     pub trait Sealed {}
 }
 
-/// A labelled gene set accepted by GSEA entry points.
+/// A labelled `(name, members)` gene set accepted as each item of `genesets`.
 ///
-/// This trait is sealed and implemented for `(K, V)` and `&(K, V)` pairs where
-/// `K: AsRef<str>` supplies the gene set label and `V` (or `&V`) iterates over
-/// gene identifiers implementing `Borrow<G>`.
+/// This trait is sealed and already implemented for `(K, V)` and `&(K, V)`
+/// pairs, so you do not need to wrap your data or implement it yourself:
 ///
-/// This allows callers to pass standard collections directly without wrapping
-/// or copying, including:
+/// - `K: AsRef<str>` supplies the gene set name (such as `String`, `&String`, or `&str`).
+/// - `V` (or `&V`) iterates over member identifiers matching `Borrow<G>`
+///   (such as `HashSet`, `BTreeSet`, `Vec`, slices, or arrays).
 ///
-/// - `&HashMap<String, HashSet<String>>` and `HashMap<String, Vec<String>>`
-/// - `&BTreeMap<String, BTreeSet<String>>`
-/// - `Vec<(String, HashSet<String>)>` and `&Vec<(String, Vec<String>)>`
-/// - `[("pathway", ["TP53", "BRCA1"])]` and `&[("pathway", ["TP53", "BRCA1"])]`
+/// The analysis functions accept any `Send` collection or iterator whose items
+/// implement `GeneSet<G>`. Pass `&genesets` to borrow and reuse your collection,
+/// or pass `genesets` by value to transfer ownership.
 ///
-/// Duplicate members within a gene set are deduplicated automatically.
+/// | Input form              | Examples                                                             |
+/// | ----------------------- | -------------------------------------------------------------------- |
+/// | Map (borrowed or owned) | `&HashMap<String, HashSet<String>>`, `BTreeMap<String, Vec<String>>` |
+/// | `Vec` or slice of pairs | `Vec<(String, HashSet<String>)>`, `&[(&str, Vec<&str>)]`             |
+/// | Array of pairs          | `[("pathway", ["TP53", "BRCA1"])]`, `&[("pathway", ["TP53"])]`       |
+/// | Iterator over pairs     | `genesets.iter().filter(\|(_, m)\| m.len() >= 15)`                   |
+///
+/// Duplicate members within a single gene set are deduplicated automatically.
 ///
 /// # Ordering
 ///
@@ -58,7 +64,10 @@ pub trait GeneSet<G>: private::Sealed {
     /// Returns the label used to identify this gene set in analysis results.
     fn id(&self) -> &str;
 
-    #[doc(hidden)]
+    /// Calls `visit` with each member of this gene set as a borrowed gene identity.
+    ///
+    /// Duplicate members in the underlying collection may be visited more than
+    /// once; analysis entry points deduplicate members within each gene set.
     fn visit_members(self, visit: impl FnMut(&G));
 }
 

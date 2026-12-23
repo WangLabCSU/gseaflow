@@ -11,25 +11,31 @@
 //!
 //! # Gene identifiers and gene sets
 //!
-//! The functions borrow your genes and measurement arrays. Passing `&genesets`
-//! lets you reuse the gene sets too; passing `genesets` transfers ownership. You
-//! can also pass an iterator, such as `genesets.iter().filter(...)`. The report
-//! owns its results and can outlive all of these inputs.
+//! The analysis functions borrow your genes and measurement arrays, and return
+//! an owned [`GseaReport`] that can outlive every input.
 //!
-//! Each item in `genesets` must implement [`GeneSet<G>`]. That sealed trait is
-//! implemented for `(K, V)` and `&(K, V)` pairs where `K: AsRef<str>` supplies
-//! the gene set label and `V` (or `&V`) iterates over members implementing
-//! `Borrow<G>`. Standard collections work directly without wrapping or copying:
+//! Pass `genesets` directly as a collection or iterator of `(name, members)`
+//! pairs. Pass `&genesets` to borrow and reuse the collection, or pass
+//! `genesets` by value to transfer ownership.
 //!
-//! - `&HashMap<String, HashSet<String>>` and `HashMap<String, Vec<String>>`
-//! - `&BTreeMap<String, BTreeSet<String>>`
-//! - `Vec<(String, HashSet<String>)>` and `&Vec<(String, Vec<String>)>`
-//! - `[("pathway", ["TP53", "BRCA1"])]` and `&[("pathway", ["TP53", "BRCA1"])]`
+//! | Input form              | Examples                                                             |
+//! | ----------------------- | -------------------------------------------------------------------- |
+//! | Map (borrowed or owned) | `&HashMap<String, HashSet<String>>`, `BTreeMap<String, Vec<String>>` |
+//! | `Vec` or slice of pairs | `Vec<(String, HashSet<String>)>`, `&[(&str, Vec<&str>)]`             |
+//! | Array of pairs          | `[("pathway", ["TP53", "BRCA1"])]`, `&[("pathway", ["TP53"])]`       |
+//! | Iterator over pairs     | `genesets.iter().filter(\|(_, m)\| m.len() >= 15)`                   |
 //!
-//! Identifiers can be strings, integers or your own types (`G: Eq + Hash + Sync`).
-//! For example, `String` genes match `String`, `&String` and `Box<String>`
-//! members, even when they come from separate storage. Duplicate members within
-//! a single gene set are deduplicated automatically.
+//! Each item yielded by `genesets` must implement the sealed [`GeneSet<G>`]
+//! trait. It is implemented for `(K, V)` and `&(K, V)` pairs where `K` provides
+//! the gene set name (`AsRef<str>`) and `V` (or `&V`) iterates over gene
+//! members (`Borrow<G>`), such as `HashSet`, `BTreeSet`, `Vec`, slices, or
+//! arrays. Iterating `&HashMap<K, V>` or `&BTreeMap<K, V>` yields `(&K, &V)`
+//! pairs, so maps work directly without copying.
+//!
+//! Identifiers can be strings, integers, or your own types (`G: Eq + Hash + Sync`).
+//! For example, `String` genes match `String`, `&String`, and `Box<String>`
+//! members even when stored separately. Duplicate members within a single gene
+//! set are deduplicated automatically.
 //!
 //! Standard [`HashMap`](std::collections::HashMap) iteration order is randomized
 //! per process, which affects report order and can affect
@@ -207,7 +213,8 @@ pub use self::error::Error;
 ///
 /// `genes[i]` corresponds to `metrics[i]`; the inputs need not be sorted.
 /// NaN metrics are omitted, and the remaining entries are ranked in descending
-/// order.
+/// order. `genesets` can be any `Send` collection or iterator of `(name, members)`
+/// pairs (such as `&HashMap`, `&BTreeMap`, `Vec`, slices, or arrays); see [`GeneSet`].
 ///
 /// `config` selects the weighting exponent, gene permutation method, and
 /// statistical options. Returns one profile per input gene set, in input order,
@@ -256,7 +263,9 @@ where
 ///
 /// Rows of `array` correspond to `genes`; columns correspond to `labels`.
 /// The labels assign each sample to the `false` or `true` group. Any ndarray
-/// matrix layout is accepted.
+/// matrix layout is accepted. `genesets` can be any `Send` collection or
+/// iterator of `(name, members)` pairs (such as `&HashMap`, `&BTreeMap`,
+/// `Vec`, slices, or arrays); see [`GeneSet`].
 ///
 /// `config` selects a [`MetricBinary`] and a [`Permutation`] method. Phenotype
 /// permutations shuffle group labels and recalculate the metrics; gene
@@ -307,7 +316,9 @@ where
 ///
 /// Rows of `array` correspond to `genes`; columns correspond to `values`.
 /// `values` contains one phenotype value per sample. Any ndarray matrix layout
-/// is accepted.
+/// is accepted. `genesets` can be any `Send` collection or iterator of
+/// `(name, members)` pairs (such as `&HashMap`, `&BTreeMap`, `Vec`, slices,
+/// or arrays); see [`GeneSet`].
 ///
 /// `config` selects a [`MetricContinuous`] and a [`Permutation`] method.
 /// Phenotype permutations shuffle phenotype values and recalculate the metrics;
