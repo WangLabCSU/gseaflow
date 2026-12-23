@@ -6,6 +6,7 @@
 
 use std::borrow::Borrow;
 use std::hash::Hash;
+use std::{mem, ptr};
 
 use rustc_hash::FxHashMap as HashMap;
 
@@ -26,9 +27,16 @@ use super::GeneSet;
 /// This object borrows the source genes and does not retain the input gene sets.
 #[derive(Debug)]
 pub struct GeneSetIndex<'genes, G> {
-    // Each identity maps to (occurrences in genes, projected set numbers).
+    // Source slice used to recognize borrowed elements from this sequence in O(1).
+    genes: &'genes [G],
+    // Maps each unique gene identity to its slot index in `memberships`.
+    lookup: HashMap<&'genes G, usize>,
+    // For each position in `genes`, its slot index in `memberships`.
+    // Repeated gene identities share the same slot.
+    slots: Vec<usize>,
+    // Each unique identity stores (occurrences in genes, projected set numbers).
     // Counting occurrences once avoids duplicating a set number for repeated IDs.
-    memberships: HashMap<&'genes G, (usize, Vec<usize>)>,
+    memberships: Vec<(usize, Vec<usize>)>,
     // Counts refer to the full source sequence. A ranking that drops NaN metrics
     // can have fewer hits; these counts still provide sufficient initial capacity.
     set_sizes: Vec<usize>,
@@ -37,11 +45,22 @@ pub struct GeneSetIndex<'genes, G> {
 impl<'genes, G: Eq + Hash> GeneSetIndex<'genes, G> {
     /// Indexes `genes`, initially without any projected gene sets.
     pub fn new(genes: &'genes [G]) -> Self {
-        let mut memberships: HashMap<&G, (usize, Vec<usize>)> = HashMap::default();
+        let mut lookup = HashMap::with_capacity_and_hasher(genes.len(), Default::default());
+        let mut slots = Vec::with_capacity(genes.len());
+        let mut memberships: Vec<(usize, Vec<usize>)> = Vec::with_capacity(genes.len());
         for gene in genes {
-            memberships.entry(gene).or_default().0 += 1;
+            let slot = *lookup.entry(gene).or_insert_with(|| {
+                let slot = memberships.len();
+                memberships.push((0, Vec::new()));
+                slot
+            });
+            memberships[slot].0 += 1;
+            slots.push(slot);
         }
         Self {
+            genes,
+            lookup,
+            slots,
             memberships,
             set_sizes: Vec::new(),
         }
@@ -78,20 +97,57 @@ impl<'genes, G: Eq + Hash> GeneSetIndex<'genes, G> {
 
     #[inline]
     fn record_member(&mut self, member: &G, set: usize, size: &mut usize) {
-        // get_mut<Q> accepts &Q, with:
+        // get<Q> accepts &Q, with:
         //   K = &'genes G (the stored key type)
         //   K: Borrow<Q>  (the lookup requirement)
         //   Q = G        (member.borrow() returns &G under M: Borrow<G>)
         // Thus the key must satisfy &'genes G: Borrow<G>, which std provides
         // through impl<T: ?Sized> Borrow<T> for &T.
-        if let Some((count, sets)) = self.memberships.get_mut(member)
-            && sets.last() != Some(&set)
-        {
-            *size += *count;
-            sets.push(set);
+        if let Some(&slot) = self.lookup.get(member) {
+            // SAFETY: new inserts only valid indices into self.memberships, and
+            // self.memberships never shrinks.
+            let (count, sets) = unsafe { self.memberships.get_unchecked_mut(slot) };
+            if sets.last() != Some(&set) {
+                *size += *count;
+                sets.push(set);
+            }
         }
     }
 
+    /// Returns indices of the projected gene sets containing `gene`.
+    /// Returned indices refer to the order of calls to [`Self::project`].
+    /// Genes outside the fixed sequence have no recorded memberships.
+    #[inline]
+    pub fn memberships(&self, gene: &G) -> &[usize] {
+        // Fast path: when `gene` is a reference to an element of `self.genes`
+        // (e.g. from GeneRanking<&'genes G>), map its offset directly to its slot
+        // without hashing. Pure integer address arithmetic avoids comparing
+        // pointers from unrelated allocations.
+        let stride = mem::size_of::<G>();
+        if stride > 0 {
+            let start = self.genes.as_ptr().addr();
+            let addr = ptr::from_ref(gene).addr();
+            if let Some(byte_offset) = addr.checked_sub(start)
+                && byte_offset < mem::size_of_val(self.genes)
+                && byte_offset % stride == 0
+            {
+                let position = byte_offset / stride;
+                // SAFETY: byte_offset < self.genes.len() * stride guarantees
+                // position < self.genes.len() == self.slots.len(). new pushes
+                // only valid indices into self.memberships, which never shrinks.
+                let slot = unsafe { *self.slots.get_unchecked(position) };
+                return unsafe { self.memberships.get_unchecked(slot).1.as_slice() };
+            }
+        }
+        self.lookup.get(gene).map_or(&[], |&slot| {
+            // SAFETY: new inserts only valid indices into self.memberships, and
+            // self.memberships never shrinks.
+            unsafe { self.memberships.get_unchecked(slot).1.as_slice() }
+        })
+    }
+}
+
+impl<G> GeneSetIndex<'_, G> {
     /// Returns the number of projected gene sets.
     pub fn set_count(&self) -> usize {
         self.set_sizes.len()
@@ -103,20 +159,14 @@ impl<'genes, G: Eq + Hash> GeneSetIndex<'genes, G> {
     pub fn set_sizes(&self) -> &[usize] {
         &self.set_sizes
     }
-
-    /// Returns indices of the projected gene sets containing `gene`.
-    /// Returned indices refer to the order of calls to [`Self::project`].
-    /// Genes outside the fixed sequence have no recorded memberships.
-    pub fn memberships(&self, gene: &G) -> &[usize] {
-        self.memberships
-            .get(gene)
-            .map_or(&[], |(_, sets)| sets.as_slice())
-    }
 }
 
 impl<G> Clone for GeneSetIndex<'_, G> {
     fn clone(&self) -> Self {
         Self {
+            genes: self.genes,
+            lookup: self.lookup.clone(),
+            slots: self.slots.clone(),
             memberships: self.memberships.clone(),
             set_sizes: self.set_sizes.clone(),
         }
@@ -244,5 +294,34 @@ mod tests {
         assert_eq!(index.memberships(&"TP53"), [0, 1]);
         assert_eq!(index.memberships(&"BRCA1"), [1]);
         assert_eq!(index.memberships(&"absent"), []);
+    }
+
+    #[test]
+    fn memberships_matches_both_source_elements_and_separate_copies() {
+        let genes = ["TP53", "BRCA1", "TP53"].map(String::from);
+        let mut index = GeneSetIndex::new(&genes);
+        index.project([String::from("TP53")]);
+        index.project([String::from("BRCA1"), String::from("TP53")]);
+
+        assert_eq!(index.memberships(&genes[0]), [0, 1]);
+        assert_eq!(index.memberships(&genes[1]), [1]);
+        assert_eq!(index.memberships(&genes[2]), [0, 1]);
+        assert_eq!(index.memberships(&String::from("TP53")), [0, 1]);
+        assert_eq!(index.memberships(&String::from("BRCA1")), [1]);
+        assert_eq!(index.memberships(&String::from("absent")), []);
+    }
+
+    #[test]
+    fn memberships_supports_zero_sized_gene_types() {
+        #[derive(PartialEq, Eq, Hash)]
+        struct Unit;
+
+        let genes = [Unit, Unit];
+        let mut index = GeneSetIndex::new(&genes);
+        index.project([Unit]);
+
+        assert_eq!(index.set_sizes(), [2]);
+        assert_eq!(index.memberships(&genes[0]), [0]);
+        assert_eq!(index.memberships(&Unit), [0]);
     }
 }
