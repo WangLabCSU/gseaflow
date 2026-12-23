@@ -25,6 +25,35 @@ use super::GeneSet;
 /// because the two occurrences of A count separately in the source sequence.
 /// Duplicate members within a single projected gene set are counted once.
 /// This object borrows the source genes and does not retain the input gene sets.
+// Internal layout for `genes = ["TP53", "BRCA1", "TP53"]`,
+// projected with set 0 = {"TP53"} and set 1 = {"BRCA1", "TP53"}:
+//
+//   genes (borrowed, e.g. 0x1000, stride 24):
+//     pos:       0            1            2
+//     addr:    0x1000       0x1018       0x1030
+//             +------------+------------+------------+
+//     val:    |   "TP53"   |  "BRCA1"   |   "TP53"   |
+//             +------------+------------+------------+
+//                   |            |            |
+//                   v            v            v
+//   slots:       [  0,           1,           0  ]   (position -> unique slot)
+//                   |            |            |
+//                   +------+-----+------------+
+//                          |     |
+//   lookup (FxHashMap):    |     |
+//     "TP53"  --> slot 0   |     |
+//     "BRCA1" --> slot 1   |     |
+//                          v     v
+//   memberships (one entry per unique gene: (count, set indices)):
+//     slot 0: (2, [0, 1])   <- "TP53"
+//     slot 1: (1, [1])      <- "BRCA1"
+//
+//   set_sizes: [2, 3]
+//
+// Lookup in `memberships(gene)`:
+//   - Fast path (no hashing): if `gene`'s address falls on an element of `genes`,
+//     compute `position = (addr - start) / stride`, then `slots[position] -> memberships[slot]`.
+//   - Fallback path: otherwise query `lookup.get(gene) -> memberships[slot]`.
 #[derive(Debug)]
 pub struct GeneSetIndex<'genes, G> {
     // Source slice used to recognize borrowed elements from this sequence in O(1).
