@@ -70,7 +70,8 @@ impl<G: Sync> GenePermuting<G> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::ranking::{Exponent, GeneSet};
+    use crate::domain::enrichment::Exponent;
+    use crate::domain::geneset::GeneSet;
     use crate::domain::stats::Stats;
     use crate::tests::{enrichment, scores};
 

@@ -1,7 +1,13 @@
+//! Labelled gene sets and gene-to-set membership indexes.
+
 use std::borrow::Borrow;
 use std::hash::Hash;
 
 use rustc_hash::FxHashSet as HashSet;
+
+mod index;
+
+pub use self::index::GeneSetIndex;
 
 /// A labelled gene set.
 ///

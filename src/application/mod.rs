@@ -14,12 +14,13 @@ pub use self::report::{Diagnostic, GseaReport};
 
 use self::config::PhenotypeConfig;
 use crate::Error;
-use crate::domain::enrichment::{Enrichment, IndexedStudy};
+use crate::domain::enrichment::{Enrichment, Exponent};
+use crate::domain::geneset::GeneSet;
 use crate::domain::phenotype::{
-    Cosine, Euclidean, Log2Ratio, Manhattan, MeanDifference, Measure, MetricBinary,
+    Cosine, Euclidean, IndexedStudy, Log2Ratio, Manhattan, MeanDifference, Measure, MetricBinary,
     MetricContinuous, Pearson, PhenotypeStudy, Ratio, SignalToNoise, Spearman, TTest, WelchT,
 };
-use crate::domain::ranking::{Exponent, GeneRanking, GeneSet};
+use crate::domain::ranking::GeneRanking;
 use crate::domain::stats::{
     GenePermutation, GenePermuting, GseaProfile, Permutation, PhenotypePermuting,
 };

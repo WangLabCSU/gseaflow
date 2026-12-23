@@ -3,8 +3,10 @@
 use ndarray::{ArrayView1, ArrayView2};
 use rand::{Rng, seq::SliceRandom};
 
+mod indexed;
 mod measure;
 
+pub use self::indexed::{IndexedRanking, IndexedStudy};
 pub use self::measure::{
     Cosine, Euclidean, Log2Ratio, Manhattan, MeanDifference, Measure, MetricBinary,
     MetricContinuous, Pearson, Ratio, SignalToNoise, Spearman, TTest, WelchT,

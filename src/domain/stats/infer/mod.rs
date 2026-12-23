@@ -202,7 +202,8 @@ mod tests {
     use rayon::ThreadPoolBuilder;
 
     use super::*;
-    use crate::domain::ranking::{Exponent, GeneSet};
+    use crate::domain::enrichment::Exponent;
+    use crate::domain::geneset::GeneSet;
     use crate::tests::{enrichment, scores};
 
     #[test]

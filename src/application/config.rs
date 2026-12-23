@@ -1,8 +1,8 @@
 use std::num::NonZeroUsize;
 
 use crate::Error;
+use crate::domain::enrichment::Exponent;
 use crate::domain::phenotype::{MetricBinary, MetricContinuous};
-use crate::domain::ranking::Exponent;
 use crate::domain::stats::{GenePermutation, Permutation, PhenotypePermutation};
 
 macro_rules! impl_config {

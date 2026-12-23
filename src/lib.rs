@@ -182,9 +182,9 @@ mod error;
 pub use self::application::{
     Diagnostic, GseaReport, PhenotypeBinaryConfig, PhenotypeContinuousConfig, PrerankedConfig,
 };
-pub use self::domain::enrichment::EnrichmentProfile;
+pub use self::domain::enrichment::{EnrichmentProfile, Exponent};
+pub use self::domain::geneset::GeneSet;
 pub use self::domain::phenotype::{MetricBinary, MetricContinuous};
-pub use self::domain::ranking::{Exponent, GeneSet};
 pub use self::domain::stats::{
     GenePermutation, GseaProfile, Permutation, PhenotypePermutation, Stats,
 };

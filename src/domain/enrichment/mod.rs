@@ -6,21 +6,22 @@ use std::hash::Hash;
 use rand::Rng;
 use rayon::prelude::*;
 
-mod index;
+mod exponent;
 mod profile;
 mod resample;
 mod walk;
 mod walks;
 mod walks_par;
 
-pub use self::index::{IndexedRanking, IndexedStudy};
+pub use self::exponent::Exponent;
 pub use self::profile::EnrichmentProfile;
 pub use self::resample::{Prefix, Redrawn, Shuffle};
 pub use self::walk::EnrichmentWalk;
 pub use self::walks::Walks;
 pub use self::walks_par::WalksPar;
 
-use crate::domain::ranking::{Exponent, GeneRanking, GeneSet};
+use crate::domain::geneset::{GeneSet, GeneSetIndex};
+use crate::domain::ranking::GeneRanking;
 
 /// A weighted ranking with matched gene sets for enrichment scoring.
 ///
@@ -165,14 +166,14 @@ impl<G> Enrichment<G> {
 }
 
 impl<'genes, G: Eq + Hash> Enrichment<&'genes G> {
-    /// Prepares scoring from a ranking and its bound gene set index.
-    /// Read [`IndexedRanking::metrics`] and [`IndexedRanking::tied_pairs`] before
+    /// Prepares scoring from a gene set index and a ranking over those genes.
+    /// Read [`GeneRanking::metrics`] and [`GeneRanking::tied_pairs`] before
     /// transferring the ranking here.
-    pub fn from_index<T>(
-        ranking: IndexedRanking<'_, '_, 'genes, '_, '_, G, T>,
+    pub fn from_index(
+        index: &GeneSetIndex<'genes, G>,
+        ranking: GeneRanking<&'genes G>,
         exponent: &Exponent,
     ) -> Self {
-        let (index, ranking) = ranking.into_parts();
         let mut enrichment = Self::new(ranking, exponent);
         let mut hits: Vec<_> = index
             .set_sizes()
@@ -200,13 +201,11 @@ impl<'genes, G: Eq + Hash> Enrichment<&'genes G> {
 
 #[cfg(test)]
 mod tests {
-    use ndarray::array;
     use rayon::ThreadPoolBuilder;
     use rustc_hash::FxHashSet as HashSet;
 
     use super::*;
-    use crate::domain::phenotype::{AssayValues, Measure, PhenotypeStudy};
-    use crate::tests::{scores, study_for_metrics};
+    use crate::tests::scores;
 
     #[test]
     fn project_matches_members_through_their_borrowed_identity() {
@@ -441,8 +440,7 @@ mod tests {
     fn reranking_preserves_memberships_of_duplicate_genes_and_repeated_sets() {
         let genes = ["2", "0", "2", "1", "9"].map(String::from);
         let metrics = [1.0, 3.0, 2.0, 4.0, f64::NAN];
-        let (study, measure) = study_for_metrics(&genes, &metrics);
-        let mut indexed = IndexedStudy::new(&study);
+        let mut index = GeneSetIndex::new(&genes);
         {
             let sets = [
                 GeneSet::new(
@@ -464,10 +462,11 @@ mod tests {
                 GeneSet::new("empty".into(), (std::iter::empty::<String>()).collect()),
             ];
             for set in &sets {
-                indexed.project(set);
+                index.project(set);
             }
         }
-        let data = Enrichment::from_index(indexed.ranking(&measure), &Exponent::new(1.0).unwrap());
+        let ranking = GeneRanking::new(&genes, &metrics).unwrap();
+        let data = Enrichment::from_index(&index, ranking, &Exponent::new(1.0).unwrap());
         assert_eq!(
             data.genes,
             ["1", "0", "2", "2"].map(String::from).each_ref()
@@ -478,30 +477,22 @@ mod tests {
 
     #[test]
     fn from_index_matches_positions_in_each_current_ranking() {
-        struct SelectedMetric(usize);
-
-        impl Measure<bool> for SelectedMetric {
-            fn estimate(&self, values: &AssayValues<'_, '_, bool>) -> f64 {
-                values.array()[self.0]
-            }
-        }
-
         let genes = ["0", "1", "2"].map(String::from);
-        let values = array![[f64::NAN, 3.0], [2.0, 2.0], [1.0, 1.0]];
-        let study = PhenotypeStudy::new(&genes, &[true, false], values.view()).unwrap();
-        let mut indexed = IndexedStudy::new(&study);
-        indexed.project(&GeneSet::new(
+        let mut index = GeneSetIndex::new(&genes);
+        index.project(&GeneSet::new(
             "set".into(),
             ([String::from("0")]).into_iter().collect(),
         ));
         let first = Enrichment::from_index(
-            indexed.ranking(&SelectedMetric(0)),
+            &index,
+            GeneRanking::new(&genes, &[f64::NAN, 2.0, 1.0]).unwrap(),
             &Exponent::new(1.0).unwrap(),
         );
         assert!(first.walks[0].hits().is_empty());
 
         let second = Enrichment::from_index(
-            indexed.ranking(&SelectedMetric(1)),
+            &index,
+            GeneRanking::new(&genes, &[3.0, 2.0, 1.0]).unwrap(),
             &Exponent::new(1.0).unwrap(),
         );
         assert_eq!(second.walks[0].hits(), [0]);
@@ -511,15 +502,15 @@ mod tests {
     fn from_index_preserves_the_prepared_ranking_order() {
         let genes = ["0", "1", "2", "3", "4", "5"].map(String::from);
         let metrics = [-0.0, 0.0, 2.0, 2.0, f64::INFINITY, f64::NEG_INFINITY];
-        let (study, measure) = study_for_metrics(&genes, &metrics);
-        let mut indexed = IndexedStudy::new(&study);
-        indexed.project(&GeneSet::new(
+        let mut index = GeneSetIndex::new(&genes);
+        index.project(&GeneSet::new(
             "set".into(),
             ([String::from("0"), String::from("2")])
                 .into_iter()
                 .collect(),
         ));
-        let data = Enrichment::from_index(indexed.ranking(&measure), &Exponent::new(1.0).unwrap());
+        let ranking = GeneRanking::new(&genes, &metrics).unwrap();
+        let data = Enrichment::from_index(&index, ranking, &Exponent::new(1.0).unwrap());
         assert_eq!(
             data.genes,
             ["4", "2", "3", "0", "1", "5"].map(String::from).each_ref()
@@ -536,12 +527,13 @@ mod tests {
                 ([String::from("0")]).into_iter().collect(),
             ),
         ];
-        let (study, measure) = study_for_metrics::<String>(&[], &[]);
-        let mut indexed = IndexedStudy::new(&study);
+        let genes: [String; 0] = [];
+        let mut index = GeneSetIndex::new(&genes);
         for set in &sets {
-            indexed.project(set);
+            index.project(set);
         }
-        let data = Enrichment::from_index(indexed.ranking(&measure), &Exponent::new(1.0).unwrap());
+        let ranking = GeneRanking::new(&genes, &[]).unwrap();
+        let data = Enrichment::from_index(&index, ranking, &Exponent::new(1.0).unwrap());
         assert_eq!(data.walks().len(), 2);
         assert!(data.walks().all(|walk| walk.hits().is_empty()));
     }
@@ -550,19 +542,26 @@ mod tests {
     fn equal_rankings_use_the_sets_of_their_own_source_indices() {
         let genes = ["0", "1", "2"].map(String::from);
         let metrics = [3.0, 2.0, 1.0];
-        let (study, measure) = study_for_metrics(&genes, &metrics);
-        let mut first = IndexedStudy::new(&study);
+        let mut first = GeneSetIndex::new(&genes);
         first.project(&GeneSet::new(
             "set".into(),
             ([String::from("0")]).into_iter().collect(),
         ));
-        let mut second = IndexedStudy::new(&study);
+        let mut second = GeneSetIndex::new(&genes);
         second.project(&GeneSet::new(
             "set".into(),
             ([String::from("2")]).into_iter().collect(),
         ));
-        let first = Enrichment::from_index(first.ranking(&measure), &Exponent::new(1.0).unwrap());
-        let second = Enrichment::from_index(second.ranking(&measure), &Exponent::new(1.0).unwrap());
+        let first = Enrichment::from_index(
+            &first,
+            GeneRanking::new(&genes, &metrics).unwrap(),
+            &Exponent::new(1.0).unwrap(),
+        );
+        let second = Enrichment::from_index(
+            &second,
+            GeneRanking::new(&genes, &metrics).unwrap(),
+            &Exponent::new(1.0).unwrap(),
+        );
         assert_eq!(first.walks().next().unwrap().hits(), [0]);
         assert_eq!(second.walks().next().unwrap().hits(), [2]);
     }

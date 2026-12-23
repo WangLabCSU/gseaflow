@@ -3,9 +3,8 @@ use std::num::NonZeroUsize;
 
 use super::infer::{AcrossSet, Infer, PerSet};
 use super::{GseaProfile, PhenotypePermutation};
-use crate::domain::enrichment::{Enrichment, IndexedRanking, IndexedStudy};
-use crate::domain::phenotype::Measure;
-use crate::domain::ranking::Exponent;
+use crate::domain::enrichment::{Enrichment, Exponent};
+use crate::domain::phenotype::{IndexedRanking, IndexedStudy, Measure};
 
 /// Computes observed profiles and statistics using phenotype permutations.
 #[derive(Debug)]
@@ -97,12 +96,14 @@ impl<'indexed, 'study, 'genes, 'values, 'array, 'measure, G: Eq + Hash, M: Measu
             exponent,
         } = self;
         let study = ranking.study();
-        let enrichment = Enrichment::from_index(ranking, &exponent);
+        let (index, ranking) = ranking.into_parts();
+        let enrichment = Enrichment::from_index(index, ranking, &exponent);
         match permutation {
             PhenotypePermutation::Shuffle => {
                 infer.infer(&enrichment, iterations, seed, |mut rng| {
-                    let ranking = study.shuffle_ranking(measure, &mut rng);
-                    let (_, _, walks) = Enrichment::from_index(ranking, &exponent).into_parts();
+                    let (index, ranking) = study.shuffle_ranking(measure, &mut rng).into_parts();
+                    let (_, _, walks) =
+                        Enrichment::from_index(index, ranking, &exponent).into_parts();
                     walks.into_iter().map(|walk| walk.score().0)
                 })
             }
@@ -128,8 +129,8 @@ mod tests {
     use rustc_hash::FxHashSet as HashSet;
 
     use super::*;
+    use crate::domain::geneset::GeneSet;
     use crate::domain::phenotype::{AssayValues, MeanDifference, PhenotypeStudy};
-    use crate::domain::ranking::GeneSet;
     use crate::domain::stats::Stats;
 
     #[test]
