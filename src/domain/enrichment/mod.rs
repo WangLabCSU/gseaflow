@@ -30,12 +30,11 @@ use crate::domain::ranking::GeneRanking;
 /// observed scores, [`Self::redrawn`] for independent hit samples,
 /// [`Self::prefix`] for samples sharing the first drawn positions, or
 /// [`Self::shuffle`] for a shared position permutation.
-// The ranking weights are retained for sampling; prepared walks own their scoring data.
 #[derive(Debug, Clone)]
 pub struct Enrichment<G> {
     genes: Vec<G>,
     weights: Vec<f64>,
-    walks: Vec<EnrichmentWalk>,
+    hit_sets: Vec<Vec<usize>>,
 }
 
 impl<G> Enrichment<G> {
@@ -50,7 +49,7 @@ impl<G> Enrichment<G> {
         Self {
             genes,
             weights,
-            walks: Vec::new(),
+            hit_sets: Vec::new(),
         }
     }
 
@@ -94,10 +93,10 @@ impl<G> Enrichment<G> {
             .collect();
         // These positions enumerate the same ranking as weights. They are sorted,
         // unique and in bounds.
-        self.walks.push(EnrichmentWalk::new(&self.weights, hits));
+        self.hit_sets.push(hits);
     }
 
-    /// Matches `members` using the current Rayon pool and appends one walk.
+    /// Matches `members` using the current Rayon pool and appends one hit vector.
     /// Matching and insertion follow [`Self::project`].
     pub fn project_par<Q, M, S>(&mut self, members: &HashSet<M, S>)
     where
@@ -117,54 +116,56 @@ impl<G> Enrichment<G> {
             .filter_map(|(position, gene)| members.contains(gene.borrow()).then_some(position))
             .collect();
         // The collected positions refer to this ranking's own weights.
-        self.walks.push(EnrichmentWalk::new(&self.weights, hits));
+        self.hit_sets.push(hits);
     }
 
-    /// Borrows walks in gene set insertion order.
+    /// Iterates over observed walks in gene set insertion order.
     pub fn walks(&self) -> Walks<'_> {
-        Walks::new(&self.walks)
+        Walks::new(&self.weights, &self.hit_sets)
     }
 
-    /// Iterates over borrowed walks in parallel, retaining gene set insertion order.
+    /// Iterates over observed walks in parallel, retaining gene set insertion order.
     pub fn walks_par(&self) -> WalksPar<'_> {
-        WalksPar::new(&self.walks)
+        WalksPar::new(&self.weights, &self.hit_sets)
     }
 
-    /// Returns owned walks with independently drawn hit positions, without replacement.
+    /// Returns an iterator yielding ES values with independently drawn hit positions,
+    /// without replacement.
     ///
     /// Gene sets keep their insertion order and hit counts. Sampling happens as the
     /// iterator advances, including for gene sets skipped by `nth`.
-    /// Each item owns its data; call [`EnrichmentWalk::score`] or [`EnrichmentWalk::profile`].
+    /// Call [`Redrawn::next_walk`] when you also need the sampled [`EnrichmentWalk`].
     /// The iterator retains `rng`; pass `&mut rng` to borrow a generator.
     pub fn redrawn<R: Rng>(&self, rng: R) -> Redrawn<'_, '_, R> {
-        Redrawn::new(&self.weights, &self.walks, rng)
+        Redrawn::new(&self.weights, &self.hit_sets, rng)
     }
 
-    /// Returns owned walks using the first sampled positions for each gene set's hit count.
+    /// Returns a sampler using the first sampled positions for each gene set's hit count.
     ///
     /// Results follow gene set insertion order. Gene sets with equal hit counts use
     /// the same positions; smaller draws are contained in larger draws.
-    /// Call [`EnrichmentWalk::score`] or [`EnrichmentWalk::profile`] on each item.
-    /// This call advances `rng`; consuming the iterator uses no randomness and
+    /// Use [`Prefix::scores`] to collect ES values, or [`Prefix::next_walk`] to inspect
+    /// each sampled [`EnrichmentWalk`].
+    /// This call advances `rng`; advancing the sampler uses no randomness and
     /// does not keep the generator borrowed.
     pub fn prefix<R: Rng + ?Sized>(&self, rng: &mut R) -> Prefix<'_, '_> {
-        Prefix::new(&self.weights, &self.walks, rng)
+        Prefix::new(&self.weights, &self.hit_sets, rng)
     }
 
-    /// Returns owned walks sharing one ranking-position permutation.
+    /// Returns an iterator yielding ES values sharing one ranking-position permutation.
     ///
     /// Preserves each gene set's hit count and the intersections between gene sets while
     /// keeping ranking weights fixed. Results follow gene set insertion order; call
-    /// [`EnrichmentWalk::score`] or [`EnrichmentWalk::profile`] on each item.
-    /// This call advances `rng`; consuming the returned iterator does not use it.
+    /// [`Shuffle::next_walk`] when you also need the sampled [`EnrichmentWalk`].
+    /// This call advances `rng`; advancing the returned iterator does not use it.
     pub fn shuffle<R: Rng + ?Sized>(&self, rng: &mut R) -> Shuffle<'_, '_> {
-        Shuffle::new(&self.weights, &self.walks, rng)
+        Shuffle::new(&self.weights, &self.hit_sets, rng)
     }
 
-    /// Consumes the enrichment and returns its genes, weights, and projected walks.
-    /// Genes and weights follow ranking order; walks follow gene set insertion order.
-    pub fn into_parts(self) -> (Vec<G>, Vec<f64>, Vec<EnrichmentWalk>) {
-        (self.genes, self.weights, self.walks)
+    /// Consumes the enrichment and returns its genes, weights, and projected hit vectors.
+    /// Genes and weights follow ranking order; hit vectors follow gene set insertion order.
+    pub fn into_parts(self) -> (Vec<G>, Vec<f64>, Vec<Vec<usize>>) {
+        (self.genes, self.weights, self.hit_sets)
     }
 }
 
@@ -178,7 +179,7 @@ impl<'genes, G: Eq + Hash> Enrichment<&'genes G> {
         exponent: &Exponent,
     ) -> Self {
         let mut enrichment = Self::new(ranking, exponent);
-        let mut hits: Vec<_> = index
+        let mut hit_sets: Vec<_> = index
             .set_sizes()
             .iter()
             .map(|&size| Vec::with_capacity(size))
@@ -188,16 +189,13 @@ impl<'genes, G: Eq + Hash> Enrichment<&'genes G> {
             // position gives every gene set sorted, unique hits in the new weights.
             for &set in index.memberships(gene) {
                 // SAFETY: Completed GeneSetIndex::project calls record consecutive
-                // gene set numbers, with one set_sizes entry per number. hits was
-                // built with that same length, so set < hits.len(). The index is
+                // gene set numbers, with one set_sizes entry per number. hit_sets was
+                // built with that same length, so set < hit_sets.len(). The index is
                 // borrowed throughout this loop and cannot gain new gene sets.
-                unsafe { hits.get_unchecked_mut(set) }.push(position);
+                unsafe { hit_sets.get_unchecked_mut(set) }.push(position);
             }
         }
-        enrichment.walks = hits
-            .into_iter()
-            .map(|hits| EnrichmentWalk::new(&enrichment.weights, hits))
-            .collect();
+        enrichment.hit_sets = hit_sets;
         enrichment
     }
 }
@@ -219,7 +217,7 @@ mod tests {
 
         enrichment.project(&set);
 
-        assert_eq!(enrichment.walks[0].hits(), [0, 2]);
+        assert_eq!(enrichment.hit_sets[0], [0, 2]);
     }
 
     #[test]
@@ -233,7 +231,7 @@ mod tests {
             enrichment.project::<String, _, _>(&set);
         }
 
-        assert_eq!(enrichment.walks[0].hits(), [0, 2]);
+        assert_eq!(enrichment.hit_sets[0], [0, 2]);
     }
 
     #[test]
@@ -247,7 +245,7 @@ mod tests {
 
         pool.install(|| enrichment.project_par(&set));
 
-        assert_eq!(enrichment.walks[0].hits(), [0, 2]);
+        assert_eq!(enrichment.hit_sets[0], [0, 2]);
     }
 
     #[test]
@@ -272,12 +270,8 @@ mod tests {
             });
 
             assert_eq!(
-                enrichment
-                    .walks
-                    .iter()
-                    .map(|walk| walk.hits())
-                    .collect::<Vec<_>>(),
-                [&[3][..], &[0, 2], &[], &[0, 2]]
+                enrichment.hit_sets,
+                [vec![3], vec![0, 2], vec![], vec![0, 2]]
             );
         }
     }
@@ -291,8 +285,8 @@ mod tests {
 
         pool.install(|| enrichment.project_par::<String, _, _>(&members));
 
-        assert_eq!(enrichment.walks.len(), 1);
-        assert_eq!(enrichment.walks[0].hits(), [3, 1024, 2048, 4096]);
+        assert_eq!(enrichment.hit_sets.len(), 1);
+        assert_eq!(enrichment.hit_sets[0], [3, 1024, 2048, 4096]);
     }
 
     #[test]
@@ -304,16 +298,16 @@ mod tests {
         let buffers = (
             enrichment.genes.as_ptr(),
             enrichment.weights.as_ptr(),
-            enrichment.walks.as_ptr(),
+            enrichment.hit_sets.as_ptr(),
         );
-        let (genes, weights, walks) = enrichment.into_parts();
-        assert_eq!((genes.as_ptr(), weights.as_ptr(), walks.as_ptr()), buffers);
+        let (genes, weights, hit_sets) = enrichment.into_parts();
+        assert_eq!(
+            (genes.as_ptr(), weights.as_ptr(), hit_sets.as_ptr()),
+            buffers
+        );
         assert_eq!(genes, [String::from("0"), String::from("1")]);
         assert_eq!(weights, [2.0, 1.0]);
-        assert_eq!(walks.len(), 3);
-        assert_eq!(walks[0].hits(), [1]);
-        assert!(walks[1].hits().is_empty());
-        assert_eq!(walks[2].hits(), [0]);
+        assert_eq!(hit_sets, [vec![1], vec![], vec![0]]);
     }
 
     #[test]
@@ -392,9 +386,9 @@ mod tests {
             assert_eq!(after, before);
         }
         assert_eq!(data.walks().len(), 5);
-        assert!(data.walks[2].hits().is_empty());
-        assert!(data.walks[3].hits().is_empty());
-        assert_eq!(data.walks[4].hits(), [0, 1, 2, 3]);
+        assert!(data.hit_sets[2].is_empty());
+        assert!(data.hit_sets[3].is_empty());
+        assert_eq!(data.hit_sets[4], [0, 1, 2, 3]);
     }
 
     #[test]
@@ -445,14 +439,14 @@ mod tests {
             GeneRanking::new(&genes, &[f64::NAN, 2.0, 1.0]).unwrap(),
             &Exponent::new(1.0).unwrap(),
         );
-        assert!(first.walks[0].hits().is_empty());
+        assert!(first.hit_sets[0].is_empty());
 
         let second = Enrichment::from_index(
             &index,
             GeneRanking::new(&genes, &[3.0, 2.0, 1.0]).unwrap(),
             &Exponent::new(1.0).unwrap(),
         );
-        assert_eq!(second.walks[0].hits(), [0]);
+        assert_eq!(second.hit_sets[0], [0]);
     }
 
     #[test]

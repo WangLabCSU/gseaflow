@@ -56,11 +56,11 @@ impl<G: Sync> GenePermuting<G> {
                 })
             }
             GenePermutation::Redrawn => infer.infer(&self.enrichment, iterations, seed, |rng| {
-                self.enrichment.redrawn(rng).map(|walk| walk.score().0)
+                self.enrichment.redrawn(rng)
             }),
             GenePermutation::Shuffle => {
                 infer.infer(&self.enrichment, iterations, seed, |mut rng| {
-                    self.enrichment.shuffle(&mut rng).map(|walk| walk.score().0)
+                    self.enrichment.shuffle(&mut rng)
                 })
             }
         }

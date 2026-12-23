@@ -4,35 +4,43 @@ use rayon::slice;
 
 use super::EnrichmentWalk;
 
-/// A parallel iterator borrowing observed walks in gene set insertion order.
+/// A parallel iterator yielding observed walks in gene set insertion order.
 ///
 /// Created by [`super::Enrichment::walks_par`].
 #[derive(Debug, Clone)]
-pub struct WalksPar<'walk> {
-    walks: slice::Iter<'walk, EnrichmentWalk>,
+pub struct WalksPar<'a> {
+    weights: &'a [f64],
+    hits: slice::Iter<'a, Vec<usize>>,
 }
 
-impl<'walk> WalksPar<'walk> {
-    /// Borrows walks in slice order for parallel processing.
-    pub(super) fn new(walks: &'walk [EnrichmentWalk]) -> Self {
+impl<'a> WalksPar<'a> {
+    /// Iterates over hit slices paired with `weights` for parallel processing.
+    pub(super) fn new(weights: &'a [f64], hits: &'a [Vec<usize>]) -> Self {
         Self {
-            walks: walks.par_iter(),
+            weights,
+            hits: hits.par_iter(),
         }
+    }
+
+    fn walks(self) -> impl IndexedParallelIterator<Item = EnrichmentWalk<'a>> {
+        let weights = self.weights;
+        self.hits
+            .map(move |hits| EnrichmentWalk::new(weights, hits))
     }
 }
 
-impl<'walk> ParallelIterator for WalksPar<'walk> {
-    type Item = &'walk EnrichmentWalk;
+impl<'a> ParallelIterator for WalksPar<'a> {
+    type Item = EnrichmentWalk<'a>;
 
     fn drive_unindexed<C>(self, consumer: C) -> C::Result
     where
         C: UnindexedConsumer<Self::Item>,
     {
-        self.walks.drive_unindexed(consumer)
+        self.walks().drive_unindexed(consumer)
     }
 
     fn opt_len(&self) -> Option<usize> {
-        self.walks.opt_len()
+        self.hits.opt_len()
     }
 }
 
@@ -41,18 +49,18 @@ impl IndexedParallelIterator for WalksPar<'_> {
     where
         C: Consumer<Self::Item>,
     {
-        self.walks.drive(consumer)
+        self.walks().drive(consumer)
     }
 
     fn len(&self) -> usize {
-        self.walks.len()
+        self.hits.len()
     }
 
     fn with_producer<CB>(self, callback: CB) -> CB::Output
     where
         CB: ProducerCallback<Self::Item>,
     {
-        self.walks.with_producer(callback)
+        self.walks().with_producer(callback)
     }
 }
 
@@ -63,23 +71,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn collect_borrows_items_in_input_order() {
+    fn collect_borrows_hits_in_input_order() {
         let weights = [4.0, 3.0, 2.0, 1.0];
-        let walks = [3, 0, 2, 1].map(|hit| EnrichmentWalk::new(&weights, vec![hit]));
+        let hits = [vec![3], vec![0], vec![2], vec![1]];
         let pool = ThreadPoolBuilder::new().num_threads(4).build().unwrap();
 
-        let actual: Vec<_> = pool.install(|| WalksPar::new(&walks).collect());
+        let actual: Vec<_> = pool.install(|| WalksPar::new(&weights, &hits).collect());
 
         assert_eq!(actual.len(), 4);
-        for (item, expected) in actual.iter().zip(&walks) {
-            assert!(std::ptr::eq(*item, expected));
+        for (walk, expected) in actual.iter().zip(&hits) {
+            assert!(std::ptr::eq(walk.hits(), expected.as_slice()));
         }
     }
 
     #[test]
     fn len_and_opt_len_report_the_borrowed_count() {
-        let walks = [EnrichmentWalk::new(&[2.0, 1.0], vec![0])];
-        let iter = WalksPar::new(&walks);
+        let weights = [2.0, 1.0];
+        let hits = [vec![0]];
+        let iter = WalksPar::new(&weights, &hits);
 
         assert_eq!(iter.len(), 1);
         assert_eq!(iter.opt_len(), Some(1));
@@ -88,26 +97,30 @@ mod tests {
     #[test]
     fn indexed_adapters_keep_the_selected_range_in_order() {
         let weights = [4.0, 3.0, 2.0, 1.0];
-        let walks = [0, 1, 2, 3].map(|hit| EnrichmentWalk::new(&weights, vec![hit]));
+        let hits = [vec![0], vec![1], vec![2], vec![3]];
 
-        let selected: Vec<_> = WalksPar::new(&walks).skip(1).take(2).rev().collect();
+        let selected: Vec<_> = WalksPar::new(&weights, &hits)
+            .skip(1)
+            .take(2)
+            .rev()
+            .collect();
 
         assert_eq!(selected.len(), 2);
-        assert!(std::ptr::eq(selected[0], &walks[2]));
-        assert!(std::ptr::eq(selected[1], &walks[1]));
+        assert!(std::ptr::eq(selected[0].hits(), hits[2].as_slice()));
+        assert!(std::ptr::eq(selected[1].hits(), hits[1].as_slice()));
     }
 
     #[test]
     fn filter_preserves_the_selected_items_order() {
         let weights = [3.0, 2.0, 1.0];
-        let walks = [0, 1, 2].map(|hit| EnrichmentWalk::new(&weights, vec![hit]));
+        let hits = [vec![0], vec![1], vec![2]];
 
-        let selected: Vec<_> = WalksPar::new(&walks)
+        let selected: Vec<_> = WalksPar::new(&weights, &hits)
             .filter(|walk| walk.hits()[0] != 1)
             .collect();
 
         assert_eq!(selected.len(), 2);
-        assert!(std::ptr::eq(selected[0], &walks[0]));
-        assert!(std::ptr::eq(selected[1], &walks[2]));
+        assert!(std::ptr::eq(selected[0].hits(), hits[0].as_slice()));
+        assert!(std::ptr::eq(selected[1].hits(), hits[2].as_slice()));
     }
 }

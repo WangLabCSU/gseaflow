@@ -1,24 +1,24 @@
 use super::EnrichmentProfile;
 
-/// Prepared scoring data for one gene set, with its score and running curve.
+/// Prepared scoring data for one gene set, borrowing its hit positions.
 ///
-/// Obtain observed walks from [`super::Enrichment::walks`], or sampled walks
-/// from its [`redrawn`](super::Enrichment::redrawn),
-/// [`shuffle`](super::Enrichment::shuffle), and
-/// [`prefix`](super::Enrichment::prefix) methods.
+/// Obtain observed walks from [`super::Enrichment::walks`] and
+/// [`super::Enrichment::walks_par`], or sampled walks from
+/// [`super::Enrichment::redrawn`], [`super::Enrichment::shuffle`], and
+/// [`super::Enrichment::prefix`].
 /// Use [`Self::score`] for the enrichment score, or [`Self::profile`] for the
-/// score, peak position, and complete curve. The walk owns its prepared data.
+/// score, peak position, and complete curve.
 /// If any hit weights are infinite, those hits share a total increase of one
 /// equally; finite-weight hits contribute zero and remain hits.
 #[derive(Debug, Clone)]
-pub struct EnrichmentWalk {
+pub struct EnrichmentWalk<'hits> {
     total: usize,
-    hits: Vec<usize>,
+    hits: &'hits [usize],
     increments: Option<Vec<f64>>,
     decrement: f64,
 }
 
-impl EnrichmentWalk {
+impl<'hits> EnrichmentWalk<'hits> {
     /// Computes hit increments and the decrease per missed position.
     /// Infinite hit weights share the upward contribution equally. Walks without
     /// hits or misses, or with all-zero hit weights, have unavailable increments.
@@ -26,9 +26,10 @@ impl EnrichmentWalk {
     /// # Contract
     /// `hits` must be strictly increasing, with every position below `weights.len()`.
     /// `weights` must be nonnegative and contain no NaN; infinity is allowed.
-    pub(super) fn new(weights: &[f64], hits: Vec<usize>) -> Self {
+    #[inline]
+    pub(super) fn new(weights: &[f64], hits: &'hits [usize]) -> Self {
         let decrement = 1.0 / (weights.len() - hits.len()) as f64;
-        let increments = Self::compute_increments(weights, &hits);
+        let increments = Self::compute_increments(weights, hits);
         Self {
             total: weights.len(),
             hits,
@@ -37,23 +38,7 @@ impl EnrichmentWalk {
         }
     }
 
-    /// Computes increments at new hit positions, retaining the miss decrease.
-    ///
-    /// # Contract
-    /// `weights.len()` must equal this ranking's length. The weights must be
-    /// nonnegative and contain no NaN; infinity is allowed. `hits` must have the
-    /// same length as the original positions, remain strictly increasing, and
-    /// lie within `weights`.
-    pub(super) fn with_repositioned_hits(&self, weights: &[f64], hits: Vec<usize>) -> Self {
-        let increments = Self::compute_increments(weights, &hits);
-        Self {
-            total: self.total,
-            hits,
-            increments,
-            decrement: self.decrement,
-        }
-    }
-
+    #[inline]
     fn compute_increments(weights: &[f64], hits: &[usize]) -> Option<Vec<f64>> {
         // Enrichment needs both hits and misses; their counts are enough to
         // rule out these walks without reading any weights.
@@ -61,15 +46,39 @@ impl EnrichmentWalk {
             return None;
         }
 
+        let mut sum = 0.0;
+        for &i in hits {
+            // SAFETY: new requires hits below this weights.len(). Its callers
+            // enumerate the paired ranking or sample/permute positions within
+            // that same length.
+            sum += unsafe { *weights.get_unchecked(i) };
+        }
+        let inv_sum = 1.0 / sum;
+        if inv_sum.is_normal() {
+            return Some(
+                hits.iter()
+                    .map(|&i| {
+                        // SAFETY: Every hit remains below weights.len().
+                        let weight = unsafe { *weights.get_unchecked(i) };
+                        weight * inv_sum
+                    })
+                    .collect(),
+            );
+        }
+        Self::compute_increments_cold(weights, hits)
+    }
+
+    #[cold]
+    fn compute_increments_cold(weights: &[f64], hits: &[usize]) -> Option<Vec<f64>> {
         // Only hit weights contribute to the upward steps. Their maximum is
         // the common scale used below to avoid summing large weights directly.
         let scale = hits
             .iter()
             .map(|&i| {
-                // SAFETY: new and with_repositioned_hits require hits below this
-                // weights.len(). Their callers enumerate the paired ranking or
-                // sample/permute positions within that same length. Both slices
-                // remain shared and unchanged during this calculation.
+                // SAFETY: new requires hits below this weights.len(). Its
+                // callers enumerate the paired ranking or sample/permute
+                // positions within that same length. Both slices remain shared
+                // and unchanged during this calculation.
                 unsafe { *weights.get_unchecked(i) }
             })
             // The weight contract excludes NaN, so a comparison is sufficient.
@@ -135,16 +144,19 @@ impl EnrichmentWalk {
     }
 
     /// Returns zero-based hit positions in ranking order.
-    pub fn hits(&self) -> &[usize] {
-        &self.hits
+    #[inline]
+    pub fn hits(&self) -> &'hits [usize] {
+        self.hits
     }
 
     /// Returns the number of hit positions, counting repeated gene identities.
+    #[inline]
     pub fn hit_count(&self) -> usize {
         self.hits.len()
     }
 
     /// Returns the number of ranking positions outside the gene set.
+    #[inline]
     pub fn miss_count(&self) -> usize {
         self.total - self.hits.len()
     }
@@ -216,13 +228,11 @@ impl EnrichmentWalk {
                 running: Vec::new(),
             };
         };
-        let hits = &self.hits;
         let mut running = vec![-self.decrement; self.total];
-        for (&hit, &increment) in hits.iter().zip(increments) {
-            // SAFETY: new stores total = weights.len() with every hit below total;
-            // with_repositioned_hits preserves that length and bounds new hits
-            // by it. Neither field is mutated afterward. running has total elements,
-            // and this temporary mutable borrow ends before the next iteration.
+        for (&hit, &increment) in self.hits.iter().zip(increments) {
+            // SAFETY: new stores total = weights.len() with every hit below total,
+            // and neither is mutated afterward. running has total elements, and
+            // this temporary mutable borrow ends before the next iteration.
             unsafe {
                 *running.get_unchecked_mut(hit) = increment;
             }
@@ -270,82 +280,48 @@ mod tests {
     }
 
     #[test]
-    fn repositioned_hits_reuse_decrement_and_update_increments() {
-        let weights = [4.0, 2.0, 2.0];
-        let original = EnrichmentWalk::new(&weights, vec![0, 1]);
-        let moved = original.with_repositioned_hits(&weights, vec![1, 2]);
-        assert_eq!(original.decrement, 1.0);
-        assert_eq!(moved.decrement, original.decrement);
-        assert_eq!(original.increments, Some(vec![2.0 / 3.0, 1.0 / 3.0]));
-        assert_eq!(moved.increments, Some(vec![0.5, 0.5]));
-        assert_eq!(moved.total, 3);
-        assert_eq!(moved.hits, [1, 2]);
-    }
-
-    #[test]
     fn infinite_hit_weights_share_increments_with_zero_for_finite_hits() {
         let weights = [f64::INFINITY, f64::MAX, f64::INFINITY, f64::INFINITY];
-        let walk = EnrichmentWalk::new(&weights, vec![0, 1, 2]);
+        let walk = EnrichmentWalk::new(&weights, &[0, 1, 2]);
         assert_eq!(walk.increments, Some(vec![0.5, 0.0, 0.5]));
         assert_eq!(walk.hits, [0, 1, 2]);
         assert_eq!(walk.decrement, 1.0);
     }
 
     #[test]
-    fn repositioning_can_restore_increments_to_an_unscorable_walk() {
-        let weights = [0.0, 0.0, 3.0, 1.0];
-        let original = EnrichmentWalk::new(&weights, vec![0, 1]);
-
-        let moved = original.with_repositioned_hits(&weights, vec![2, 3]);
-
-        assert_eq!(original.increments, None);
-        assert_eq!(moved.increments, Some(vec![0.75, 0.25]));
-    }
-
-    #[test]
-    fn repositioning_replaces_finite_increments_with_infinite_hit_shares() {
-        let weights = [3.0, 1.0, f64::INFINITY, f64::INFINITY];
-        let original = EnrichmentWalk::new(&weights, vec![0, 1]);
-
-        let moved = original.with_repositioned_hits(&weights, vec![2, 3]);
-
-        assert_eq!(moved.increments, Some(vec![0.5, 0.5]));
-    }
-
-    #[test]
     fn score_finds_the_negative_peak_before_a_hit() {
-        let walk = EnrichmentWalk::new(&[7.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0], vec![4, 6]);
+        let walk = EnrichmentWalk::new(&[7.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0], &[4, 6]);
         assert_eq!(walk.score(), (-0.8, 3));
     }
 
     #[test]
     fn score_handles_consecutive_hits_at_the_start_of_the_ranking() {
-        let walk = EnrichmentWalk::new(&[1.0; 6], vec![0, 1]);
+        let walk = EnrichmentWalk::new(&[1.0; 6], &[0, 1]);
         assert_eq!(walk.score(), (1.0, 1));
     }
 
     #[test]
     fn score_combines_misses_before_the_last_ranked_hit() {
-        let walk = EnrichmentWalk::new(&[1.0; 5], vec![4]);
+        let walk = EnrichmentWalk::new(&[1.0; 5], &[4]);
 
         assert_eq!(walk.score(), (-1.0, 3));
     }
 
     #[test]
     fn score_keeps_the_first_positive_peak_when_opposite_peaks_are_equal() {
-        let walk = EnrichmentWalk::new(&[1.0; 4], vec![0, 3]);
+        let walk = EnrichmentWalk::new(&[1.0; 4], &[0, 3]);
         assert_eq!(walk.score(), (0.5, 0));
     }
 
     #[test]
     fn score_keeps_the_first_negative_peak_when_opposite_peaks_are_equal() {
-        let walk = EnrichmentWalk::new(&[1.0; 4], vec![1, 2]);
+        let walk = EnrichmentWalk::new(&[1.0; 4], &[1, 2]);
         assert_eq!(walk.score(), (-0.5, 0));
     }
 
     #[test]
     fn profile_uses_the_sparse_peak_and_preserves_the_sequential_curve() {
-        let walk = EnrichmentWalk::new(&[1.0; 9], vec![0, 4, 8]);
+        let walk = EnrichmentWalk::new(&[1.0; 9], &[0, 4, 8]);
         let profile = walk.profile();
         // Merging each three-miss gap selects the negative 1/3 peak, although
         // the sequential curve has equal opposite peaks and reaches +1/3 first.
@@ -369,14 +345,14 @@ mod tests {
 
     #[test]
     fn score_finds_a_weighted_positive_peak_after_a_gap() {
-        let walk = EnrichmentWalk::new(&[1.0, 8.0, 3.0, 7.0], vec![0, 2]);
+        let walk = EnrichmentWalk::new(&[1.0, 8.0, 3.0, 7.0], &[0, 2]);
 
         assert_eq!(walk.score(), (0.5, 2));
     }
 
     #[test]
     fn profile_accumulates_weighted_hits_and_misses_in_ranking_order() {
-        let walk = EnrichmentWalk::new(&[3.0, 8.0, 1.0, 7.0], vec![0, 2]);
+        let walk = EnrichmentWalk::new(&[3.0, 8.0, 1.0, 7.0], &[0, 2]);
 
         let profile = walk.profile();
 
@@ -385,7 +361,7 @@ mod tests {
 
     #[test]
     fn profile_accumulates_trailing_misses_one_step_at_a_time() {
-        let walk = EnrichmentWalk::new(&[4.0, 3.0, 2.0, 1.0], vec![0]);
+        let walk = EnrichmentWalk::new(&[4.0, 3.0, 2.0, 1.0], &[0]);
         let profile = walk.profile();
 
         // Repeated subtraction of 1/3 retains the rounding residual at the end.
@@ -404,7 +380,7 @@ mod tests {
 
     #[test]
     fn profile_keeps_the_first_of_equal_opposite_peaks() {
-        let walk = EnrichmentWalk::new(&[1.0; 4], vec![1, 2]);
+        let walk = EnrichmentWalk::new(&[1.0; 4], &[1, 2]);
         let profile = walk.profile();
 
         assert_eq!(profile.running, [-0.5, 0.0, 0.5, 0.0]);
@@ -414,7 +390,7 @@ mod tests {
 
     #[test]
     fn zero_hit_weights_produce_a_profile_with_an_empty_running_curve() {
-        let walk = EnrichmentWalk::new(&[3.0, 0.0, 0.0], vec![1, 2]);
+        let walk = EnrichmentWalk::new(&[3.0, 0.0, 0.0], &[1, 2]);
         assert!(walk.score().0.is_nan());
         assert_eq!(walk.score().1, 3);
         let profile = walk.profile();
@@ -425,7 +401,7 @@ mod tests {
 
     #[test]
     fn no_hits_produce_a_nan_score_and_an_empty_running_curve() {
-        let walk = EnrichmentWalk::new(&[3.0, 2.0, 1.0], vec![]);
+        let walk = EnrichmentWalk::new(&[3.0, 2.0, 1.0], &[]);
         assert!(walk.score().0.is_nan());
         assert_eq!(walk.score().1, 3);
         let profile = walk.profile();
@@ -436,7 +412,7 @@ mod tests {
 
     #[test]
     fn no_misses_produce_a_nan_score_and_an_empty_running_curve() {
-        let walk = EnrichmentWalk::new(&[3.0, 2.0, 1.0], vec![0, 1, 2]);
+        let walk = EnrichmentWalk::new(&[3.0, 2.0, 1.0], &[0, 1, 2]);
         assert!(walk.score().0.is_nan());
         assert_eq!(walk.score().1, 3);
         let profile = walk.profile();
@@ -447,7 +423,7 @@ mod tests {
 
     #[test]
     fn an_empty_ranking_produces_a_nan_score_and_an_empty_running_curve() {
-        let walk = EnrichmentWalk::new(&[], vec![]);
+        let walk = EnrichmentWalk::new(&[], &[]);
         assert!(walk.score().0.is_nan());
         assert_eq!(walk.score().1, 0);
         let profile = walk.profile();
@@ -458,14 +434,14 @@ mod tests {
 
     #[test]
     fn a_single_infinite_hit_has_the_entire_positive_increment() {
-        let walk = EnrichmentWalk::new(&[f64::INFINITY, 2.0, 1.0], vec![0]);
+        let walk = EnrichmentWalk::new(&[f64::INFINITY, 2.0, 1.0], &[0]);
         assert_eq!(walk.score(), (1.0, 0));
         assert_eq!(walk.profile().running, [1.0, 0.5, 0.0]);
     }
 
     #[test]
     fn an_infinite_miss_does_not_change_the_finite_hit_increment() {
-        let walk = EnrichmentWalk::new(&[f64::INFINITY, 2.0, 1.0], vec![1]);
+        let walk = EnrichmentWalk::new(&[f64::INFINITY, 2.0, 1.0], &[1]);
         assert_eq!(walk.score(), (-0.5, 0));
         assert_eq!(walk.profile().running, [-0.5, 0.5, 0.0]);
     }
@@ -473,7 +449,7 @@ mod tests {
     #[test]
     fn infinite_hits_share_increments_and_finite_hits_remain_hits() {
         let weights = [f64::INFINITY, f64::MAX, 2.0, f64::INFINITY, 1.0];
-        let walk = EnrichmentWalk::new(&weights, vec![0, 1, 3]);
+        let walk = EnrichmentWalk::new(&weights, &[0, 1, 3]);
         let profile = walk.profile();
         assert_eq!(walk.score(), (0.5, 0));
         assert_eq!(profile.running, [0.5, 0.5, 0.0, 0.5, 0.0]);
@@ -484,7 +460,7 @@ mod tests {
     #[test]
     fn finite_hits_keep_zero_increments_after_a_negative_peak() {
         let weights = [9.0, f64::INFINITY, 4.0, f64::INFINITY, 2.0];
-        let walk = EnrichmentWalk::new(&weights, vec![1, 2, 3, 4]);
+        let walk = EnrichmentWalk::new(&weights, &[1, 2, 3, 4]);
         let profile = walk.profile();
         assert_eq!(walk.score(), (-1.0, 0));
         assert_eq!(profile.running, [-1.0, -0.5, -0.5, 0.0, 0.0]);
@@ -494,14 +470,14 @@ mod tests {
 
     #[test]
     fn two_infinite_hits_share_the_increase_equally() {
-        let walk = EnrichmentWalk::new(&[f64::INFINITY, 1.0, f64::INFINITY], vec![0, 2]);
+        let walk = EnrichmentWalk::new(&[f64::INFINITY, 1.0, f64::INFINITY], &[0, 2]);
         assert_eq!(walk.score(), (0.5, 0));
         assert_eq!(walk.profile().running, [0.5, -0.5, 0.0]);
     }
 
     #[test]
     fn summing_large_finite_weights_does_not_overflow_normalization() {
-        let walk = EnrichmentWalk::new(&[1e308, 1e308, 1.0], vec![0, 1]);
+        let walk = EnrichmentWalk::new(&[1e308, 1e308, 1.0], &[0, 1]);
         let profile = walk.profile();
         assert_eq!(walk.score().0, 1.0);
         assert_eq!(profile.es, 1.0);
@@ -511,7 +487,7 @@ mod tests {
     #[test]
     fn subnormal_hit_weights_have_finite_scores_and_curves() {
         for weight in [f64::from_bits(1), 1e-320] {
-            let walk = EnrichmentWalk::new(&[weight, weight, 0.0], vec![0, 1]);
+            let walk = EnrichmentWalk::new(&[weight, weight, 0.0], &[0, 1]);
             let profile = walk.profile();
 
             assert_eq!(walk.score().0, 1.0);
@@ -525,7 +501,7 @@ mod tests {
     fn common_weight_scaling_preserves_unequal_hit_increments() {
         for scale in [1.0, 1e-320, 2.5e307] {
             let walk =
-                EnrichmentWalk::new(&[4.0 * scale, 2.0 * scale, 2.0 * scale, 0.0], vec![0, 1, 2]);
+                EnrichmentWalk::new(&[4.0 * scale, 2.0 * scale, 2.0 * scale, 0.0], &[0, 1, 2]);
             let profile = walk.profile();
 
             assert_eq!(walk.score().0, 1.0);
@@ -538,7 +514,7 @@ mod tests {
     #[test]
     fn missed_weights_do_not_affect_hit_scaling() {
         for missed_weight in [f64::MAX, f64::INFINITY] {
-            let walk = EnrichmentWalk::new(&[missed_weight, 1e-320, 1e-320, 0.0], vec![1, 2]);
+            let walk = EnrichmentWalk::new(&[missed_weight, 1e-320, 1e-320, 0.0], &[1, 2]);
             let profile = walk.profile();
 
             assert_eq!(walk.score().0, -0.5);

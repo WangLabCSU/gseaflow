@@ -102,9 +102,9 @@ impl<'indexed, 'study, 'genes, 'values, 'array, 'measure, G: Eq + Hash, M: Measu
             PhenotypePermutation::Shuffle => {
                 infer.infer(&enrichment, iterations, seed, |mut rng| {
                     let (index, ranking) = study.shuffle_ranking(measure, &mut rng).into_parts();
-                    let (_, _, walks) =
-                        Enrichment::from_index(index, ranking, &exponent).into_parts();
-                    walks.into_iter().map(|walk| walk.score().0)
+                    let enrichment = Enrichment::from_index(index, ranking, &exponent);
+                    let scores: Vec<_> = enrichment.walks().map(|walk| walk.score().0).collect();
+                    scores.into_iter()
                 })
             }
         }
